@@ -1,5 +1,5 @@
 /*
- * Offline CAD Viewer: volume, area, centre of mass and enclosed-air volume from triangle meshes.
+ * Partscope: volume, area, centre of mass and enclosed-air volume from triangle meshes.
  * Copyright (C) 2026 Noel Chan. GPL-3.0-or-later (see LICENSE).
  *
  * Everything here works on the displayed (tessellated) mesh, so curved surfaces read very slightly low

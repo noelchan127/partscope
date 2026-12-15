@@ -2352,7 +2352,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "offline-cad-viewer"
+name = "partscope"
 version = "1.0.0"
 dependencies = [
  "percent-encoding",

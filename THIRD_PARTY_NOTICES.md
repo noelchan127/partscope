@@ -1,6 +1,6 @@
 # Third-party notices
 
-Offline CAD Viewer is licensed under the GNU GPL v3 or later (see [LICENSE](LICENSE)). It includes the following open-source software. The full licence texts are also shown in each edition's About box.
+Partscope is licensed under the GNU GPL v3 or later (see [LICENSE](LICENSE)). It includes the following open-source software. The full licence texts are also shown in each edition's About box.
 
 ## All editions (the viewer page)
 

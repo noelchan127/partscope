@@ -1,6 +1,6 @@
 # Third-party licences: Windows app
 
-The Windows app of Offline CAD Viewer includes the following Rust libraries (generated with cargo-about).
+The Windows app of Partscope includes the following Rust libraries (generated with cargo-about).
 
 - MIT License: 193 crate(s)
 - Unicode License v3: 19 crate(s)
@@ -340,7 +340,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 ## GNU General Public License v3.0 or later
 
-Used by: offline-cad-viewer 1.0.0
+Used by: partscope 1.0.0
 
 ```
 GNU GENERAL PUBLIC LICENSE

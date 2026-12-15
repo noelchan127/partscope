@@ -111,8 +111,8 @@ jobs:
         run: |
           V=${{ needs.web.outputs.version }}
           mkdir -p out
-          cp desktop/target/release/bundle/nsis/*-setup.exe "out/offline-cad-viewer-v$V-windows-setup.exe"
-          cp "desktop/target/release/Offline CAD Viewer.exe" "out/offline-cad-viewer-v$V-windows-portable.exe"
+          cp desktop/target/release/bundle/nsis/*-setup.exe "out/partscope-v$V-windows-setup.exe"
+          cp "desktop/target/release/Partscope.exe" "out/partscope-v$V-windows-portable.exe"
           ls -la out
       - uses: actions/upload-artifact@v7
         with:
@@ -165,8 +165,8 @@ jobs:
         run: |
           V=${{ needs.web.outputs.version }}
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/offline-cad-viewer-v$V-android.apk"
-          cp android/app/build/outputs/bundle/release/app-release.aab "out/offline-cad-viewer-v$V-android-play.aab"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/partscope-v$V-android.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab "out/partscope-v$V-android-play.aab"
       - uses: actions/upload-artifact@v7
         with:
           name: android
@@ -202,17 +202,36 @@ jobs:
         run: bash tests/smoke/get-models.sh models
       - run: npm install --no-save playwright-core@1
         working-directory: tests/smoke
-      - name: Install silently with the setup exe
+      # Partscope was called "Offline CAD Viewer" up to v1.1.0: install that version first, so the next step
+      # checks that installing Partscope replaces it instead of leaving two apps (desktop/installer-hooks.nsh).
+      - name: Install the old "Offline CAD Viewer" v1.1.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.1.0 -R "${{ github.repository }}" -p '*windows-setup.exe' -D old
+          $old = Get-ChildItem old/*-windows-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $old.FullName -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$env:LOCALAPPDATA/Offline CAD Viewer/Offline CAD Viewer.exe")) { throw 'old version did not install' }
+      - name: Install silently with the setup exe (replaces the old version)
         shell: pwsh
         run: |
           $setup = Get-ChildItem win/*-windows-setup.exe | Select-Object -First 1
           Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
-          Get-ChildItem "$env:LOCALAPPDATA/Offline CAD Viewer" -Filter '*.exe' | Select-Object FullName, Length
+          Get-ChildItem "$env:LOCALAPPDATA/Partscope" -Filter '*.exe' | Select-Object FullName, Length
+          $left = @()
+          if (Test-Path "$env:LOCALAPPDATA/Offline CAD Viewer") { $left += 'old install folder' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Offline CAD Viewer') { $left += 'old Apps list entry' }
+          if (Test-Path "$env:APPDATA/Microsoft/Windows/Start Menu/Programs/Offline CAD Viewer.lnk") { $left += 'old Start menu shortcut' }
+          if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Partscope')) { $left += 'no Partscope Apps list entry' }
+          if (-not (Test-Path "$env:APPDATA/Microsoft/Windows/Start Menu/Programs/Partscope.lnk")) { $left += 'no Partscope Start menu shortcut' }
+          if ($left.Count) { throw ('upgrade from Offline CAD Viewer: ' + ($left -join ', ')) }
+          'Upgrade from Offline CAD Viewer: old copy removed, Partscope installed'
       - name: Test installed app (file opened by double-click / command line, then a second file)
-        run: node tests/smoke/windows.mjs tauri "$(cygpath -u "$LOCALAPPDATA")/Offline CAD Viewer/Offline CAD Viewer.exe" models/as1-oc-214.stp results installed --second models/cube.stl
+        run: node tests/smoke/windows.mjs tauri "$(cygpath -u "$LOCALAPPDATA")/Partscope/Partscope.exe" models/as1-oc-214.stp results installed --second models/cube.stl
       - name: Test installed app (file opened with the Open button)
         if: always()
-        run: node tests/smoke/windows.mjs tauri-picker "$(cygpath -u "$LOCALAPPDATA")/Offline CAD Viewer/Offline CAD Viewer.exe" models/as1-oc-214.stp results installed-picker
+        run: node tests/smoke/windows.mjs tauri-picker "$(cygpath -u "$LOCALAPPDATA")/Partscope/Partscope.exe" models/as1-oc-214.stp results installed-picker
       - name: Test portable app
         if: always()
         run: node tests/smoke/windows.mjs tauri "$(ls win/*-windows-portable.exe | head -1)" models/cube.stl results portable
@@ -286,7 +305,7 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.web.outputs.version }}
-          name: Offline CAD Viewer v${{ needs.web.outputs.version }}
+          name: Partscope v${{ needs.web.outputs.version }}
           target_commitish: ${{ github.sha }}
           body_path: .github/release-notes.md
           fail_on_unmatched_files: true

@@ -49,7 +49,7 @@ async function connect() {
     await new Promise((r) => setTimeout(r, 500));
   }
   let running = '';
-  try { running = execSync('tasklist /FI "IMAGENAME eq Offline CAD Viewer.exe" /FO CSV /NH').toString().trim(); } catch { /* ignore */ }
+  try { running = execSync('tasklist /FI "IMAGENAME eq Partscope.exe" /FO CSV /NH').toString().trim(); } catch { /* ignore */ }
   throw new Error('could not connect to the app window; app process: ' + (running || 'none'));
 }
 

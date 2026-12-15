@@ -1,4 +1,4 @@
-// Offline CAD Viewer — Windows app shell (Tauri).
+// Partscope (formerly Offline CAD Viewer) — Windows app shell (Tauri).
 // Copyright (C) 2026 Noel Chan. GNU GPL v3 or later; see LICENSE.
 //
 // Shows the viewer page (dist/tauri/index.html, built into the exe) in Edge WebView2 and adds what a page
@@ -192,5 +192,5 @@ fn main() {
             open_url
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Offline CAD Viewer");
+        .expect("error while running Partscope");
 }

@@ -1,6 +1,6 @@
 # Security policy
 
-Offline CAD Viewer is designed to make no network connections: files are opened and displayed locally and are never uploaded.
+Partscope (formerly Offline CAD Viewer) is designed to make no network connections: files are opened and displayed locally and are never uploaded.
 
 ## Reporting a vulnerability
 

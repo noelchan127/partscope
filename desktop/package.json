@@ -1,7 +1,7 @@
 {
-  "name": "offline-cad-viewer-windows",
+  "name": "partscope-windows",
   "private": true,
-  "description": "Windows app for Offline CAD Viewer (Tauri). The version comes from ../package.json.",
+  "description": "Windows app for Partscope (Tauri). The version comes from ../package.json.",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "build": "tauri build --bundles nsis"

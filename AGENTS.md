@@ -1,4 +1,4 @@
-# Offline CAD Viewer: notes for AI agents
+# Partscope: notes for AI agents
 
 Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUDE.md` and `GEMINI.md` only point here. Keep it up to date when how the repo is built, tested or released changes. `README.md` is for people. This file is written to be safe in a public repo: keep it technical.
 
@@ -9,7 +9,7 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 - Before pushing, fetch `main` and build on top of it; never force-push over commits you have not seen.
 
 ## What it is
-- A fast, fully offline viewer for 3D CAD files (STEP/STP, IGES, BREP, STL, OBJ, PLY, 3MF), with dark/light mode and an About section.
+- Partscope (called Offline CAD Viewer up to v1.1.0; repo renamed from `offline-cad-viewer`): a fast, fully offline viewer for 3D CAD files (STEP/STP, IGES, BREP, STL, OBJ, PLY, 3MF), with dark/light mode and an About section.
 - Editions from one source: a single HTML file, a web version on GitHub Pages, a Windows app (installer and portable exe) and an Android app (APK, plus an AAB for Google Play).
 - It must work with no internet connection; files never leave the device. Nothing may make network requests.
 
@@ -17,7 +17,7 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 | Path | What it is |
 |---|---|
 | `src/` | **The viewer.** `index.html` (template with `__PLACEHOLDERS__` filled by `build.mjs`), `main.js` (three.js app), `occt-worker.js` (STEP/IGES/BREP via occt-import-js; gets the gzipped wasm as base64), `geo-worker.js` (STL parsing, edges), `edges.js` (typed-array edge extraction), `massprops.js` (volume / area / centre of mass and closed-solid check per part, cached on `part.mp`; enclosed-air volume by exact ray intervals plus a voxel inside/outside flood fill with optional morphological closing to seal openings). |
-| `build.mjs` | `npm ci && npm run build` writes `dist/offline-cad-viewer-v<version>.html` (single file; also goes into the Android app), `dist/pages/` (web version: page + `sw.js` + manifest + icons) and `dist/tauri/index.html` (page for the Windows app, no CSP meta tag). |
+| `build.mjs` | `npm ci && npm run build` writes `dist/partscope-v<version>.html` (single file; also goes into the Android app), `dist/pages/` (web version: page + `sw.js` + manifest + icons) and `dist/tauri/index.html` (page for the Windows app, no CSP meta tag). |
 | `web/` | Service worker, web manifest, icons and the Apache-2.0 text used by the build. |
 | `desktop/` | Windows app (Tauri v2, Edge WebView2). `src/main.rs` commands used by the page: `take_opened_files`, `read_opened_file`, `save_file` (raw body + `x-file-name` header), `set_fullscreen`, `set_theme`, `open_url`. CSP lives in `tauri.conf.json`. `THIRD_PARTY_LICENSES.md` is generated with `cargo about generate about.hbs -o THIRD_PARTY_LICENSES.md`; regenerate it when Rust dependencies change. |
 | `android/` | Android WebView app. Page served by `WebViewAssetLoader` at `https://appassets.androidplatform.net/assets/index.html`; bridge object `window.OcvAndroid`; files from other apps served under `/opened/<id>`. No INTERNET permission. targetSdk must meet Google Play's current requirement. |
@@ -28,21 +28,22 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 
 ## Making a change
 1. Edit `src/` (or `desktop/`, `android/` for edition-specific changes). Host detection in `main.js`: `window.__TAURI__` (Windows), `window.OcvAndroid` (Android), otherwise web. Keep all of them working when changing file open/save, full screen or theme code.
-2. `npm ci && npm run build`, then `node tests/ui/check.mjs <chrome> dist/offline-cad-viewer-v<version>.html <step> <stl>` (sample models: `bash tests/smoke/get-models.sh models`).
+2. `npm ci && npm run build`, then `node tests/ui/check.mjs <chrome> dist/partscope-v<version>.html <step> <stl>` (sample models: `bash tests/smoke/get-models.sh models`).
 3. For changes that affect the Windows or Android apps, run the **Build** workflow by hand with `smoke_test` ticked (or put `[smoke-test]` in the commit message; add `[smoke-debug]` to print screenshots into the logs).
 4. **Don't change the version** for ordinary changes. Note them in `.github/release-notes.md` for the next release.
 5. Push to `main`.
 
 ## Releasing (only when the owner explicitly says so)
 - Set the version in `package.json` (and `package-lock.json`), update `.github/release-notes.md`, push to `main`.
-- Run the **Build** workflow by hand with `release` ticked and `version` matching `package.json`, e.g. `gh api -X POST repos/noelchan127/offline-cad-viewer/actions/workflows/build.yml/dispatches -f ref=main -f inputs[release]=true -f inputs[version]=1.0.0`. Ordinary pushes never release.
+- Run the **Build** workflow by hand with `release` ticked and `version` matching `package.json`, e.g. `gh api -X POST repos/noelchan127/partscope/actions/workflows/build.yml/dispatches -f ref=main -f inputs[release]=true -f inputs[version]=1.0.0`. Ordinary pushes never release.
 - The workflow creates the tag and the release (HTML, Windows setup + portable, APK, AAB) and, when the repo is public, deploys the web version to GitHub Pages.
 - Agent sessions can't push tags or use the releases API; the workflow does both.
-- If only the Pages job fails, re-run failed jobs on the same run (`gh api -X POST repos/noelchan127/offline-cad-viewer/actions/runs/<id>/rerun-failed-jobs`); the release itself is already published.
+- If only the Pages job fails, re-run failed jobs on the same run (`gh api -X POST repos/noelchan127/partscope/actions/runs/<id>/rerun-failed-jobs`); the release itself is already published.
 - Check the run succeeded and the release has all editions, then tell the owner.
 - After a release, `.github/release-notes.md` keeps the general description and download table; add a short "Changes" list there for the next version (heading `### For the next release`, renamed to `### Changes in v<version>` when releasing).
 
 ## Gotchas
+- Old name kept on purpose in identifiers users never see: Android `applicationId` / Java package `io.github.noelchan127.offlinecadviewer`, Tauri `identifier` (Windows app data folder, so settings survive), `localStorage` key `ocv-settings` (same origin as the old web address, so settings survive), `window.OcvAndroid`, `window.__ocv`, `OCV_*` test variables. Don't rename them. `desktop/installer-hooks.nsh` removes an installed "Offline CAD Viewer" before installing; the Windows smoke test installs v1.1.0 first to check this.
 - Use `gh api` (REST) rather than GraphQL `gh` commands, which may be blocked in agent sessions.
 - Android release signing uses repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; never print or commit them. Without them, test builds use a debug key and release runs fail on purpose.
 - The Android package name `io.github.noelchan127.offlinecadviewer` and the release key's certificate are registered for Android developer verification (Android Developer Console). Never change `applicationId` or the release signing key: installs and updates on certified devices depend on both.

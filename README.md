@@ -1,10 +1,12 @@
-# Offline CAD Viewer
+# Partscope
 
-A fast viewer for 3D CAD files that runs entirely on your own device. Files are never uploaded and no internet connection is needed.
+A fast offline viewer for 3D CAD files that runs entirely on your own device. Files are never uploaded and no internet connection is needed.
 
-**[Open the web version](https://noelchan127.github.io/offline-cad-viewer/)** · **[Download for Windows, Android or as a single HTML file](../../releases/latest)**
+<sub>Formerly Offline CAD Viewer (up to v1.1.0).</sub>
 
-![Offline CAD Viewer showing a STEP assembly with its parts list and the selected part's volume, mass and size](docs/screenshots/desktop-light.png)
+**[Open the web version](https://noelchan127.github.io/partscope/)** · **[Download for Windows, Android or as a single HTML file](../../releases/latest)**
+
+![Partscope showing a STEP assembly with its parts list and the selected part's volume, mass and size](docs/screenshots/desktop-light.png)
 
 | Section view (dark mode) | Measuring in hidden-line view | On a phone |
 |---|---|---|
@@ -45,7 +47,7 @@ STEP, IGES and BREP files are read with [Open CASCADE Technology](https://dev.op
 
 | Edition | Get it | Notes |
 |---|---|---|
-| Web | [noelchan127.github.io/offline-cad-viewer](https://noelchan127.github.io/offline-cad-viewer/) | Works offline after the first visit; can be installed as an app from Chrome or Edge |
+| Web | [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/) | Works offline after the first visit; can be installed as an app from Chrome or Edge |
 | Windows installer | `…windows-setup.exe` from [Releases](../../releases/latest) | Windows 10 / 11. Start menu entry; opens CAD files by double-click |
 | Windows portable | `…windows-portable.exe` from [Releases](../../releases/latest) | Runs without installing. Needs Microsoft Edge WebView2, included with Windows 10 / 11 |
 | Android | `…android.apk` from [Releases](../../releases/latest) | Android 7 or later. Opens CAD files from file managers ("Open with") and "Share" |

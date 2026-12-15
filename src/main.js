@@ -1,5 +1,5 @@
 /*
- * Offline CAD Viewer
+ * Partscope (formerly Offline CAD Viewer)
  * Copyright (C) 2026 Noel Chan
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
@@ -35,7 +35,7 @@ const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const ANDROID_HOST = window.OcvAndroid || null;
 const TAURI = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__ : null;
 const EDITION = TAURI ? 'windows' : ANDROID_HOST ? 'android' : /^https?:$/.test(location.protocol) ? 'web-online' : 'web-file';
-const WEB_URL = 'https://noelchan127.github.io/offline-cad-viewer/';
+const WEB_URL = 'https://noelchan127.github.io/partscope/';
 const mqMobile = window.matchMedia('(max-width: 760px)');
 function saveSettings() { try { localStorage.setItem('ocv-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } }
 
@@ -763,7 +763,7 @@ function setModel(newParts, fileNodes, ms, tessMs, keepView) {
   document.body.classList.add('has-model');
   document.body.classList.remove('drawer-open'); applySidebar();
   const nm = loadedFiles.map((f) => f.name).join(', ');
-  document.title = `${nm} — Offline CAD Viewer v${APP_VERSION}`;
+  document.title = `${nm} — Partscope v${APP_VERSION}`;
   $('#status-file').textContent = nm;
   if (!keepView) fitTo(sceneBox, viewDir('iso'), false);
   requestRender();

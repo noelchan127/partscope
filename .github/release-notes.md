@@ -1,4 +1,4 @@
-Offline CAD Viewer is a fast viewer for 3D CAD files. It runs entirely on your own device: files are never uploaded and no internet connection is needed.
+Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD files. It runs entirely on your own device: files are never uploaded and no internet connection is needed.
 
 **Opens:** STEP / STP, IGES / IGS, BREP, STL, OBJ, PLY and 3MF.
 
@@ -8,7 +8,7 @@ Offline CAD Viewer is a fast viewer for 3D CAD files. It runs entirely on your o
 
 | File | For |
 |---|---|
-| **Web version** | No download: [noelchan127.github.io/offline-cad-viewer](https://noelchan127.github.io/offline-cad-viewer/). Works offline after the first visit and can be installed as an app from the browser. |
+| **Web version** | No download: [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/). Works offline after the first visit and can be installed as an app from the browser. |
 | `…windows-setup.exe` | Windows 10 / 11 installer. Adds a Start menu entry and opens CAD files by double-click. |
 | `…windows-portable.exe` | Windows without installing: run it from anywhere, e.g. a USB stick. Needs Microsoft Edge WebView2, which Windows 10 / 11 normally include. |
 | `…android.apk` | Android 7 or later. Install it, then open CAD files from your file manager or "Share" them to the app. |
@@ -23,4 +23,5 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - **Air inside.** New "Air inside…" button under Properties: works out the free volume enclosed by the selected parts, such as an enclosure with its lid and the components inside it, minus the parts themselves. Openings up to a chosen size (cable entries, vents, small gaps) can be treated as closed. Tick **Show the air in 3D** to see the space that was counted, in blue inside the see-through model (it also works with the section view).
 
 ### For the next release
+- **New name: Partscope.** Offline CAD Viewer is now called Partscope. Nothing else changes: same features, and your settings are kept. On Windows, installing this version replaces the old "Offline CAD Viewer" app automatically. On Android it updates the existing app. The web version has moved to [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/); the old address forwards there.
 - Release workflow: more reliable web-version update on GitHub Pages.

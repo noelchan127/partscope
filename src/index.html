@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#2f6fde">
 __CSP_META__
 <meta name="description" content="Offline viewer for 3D CAD files (STEP, IGES, BREP, STL, OBJ, PLY, 3MF). Runs entirely in your browser; files never leave your computer.">
-<title>Offline CAD Viewer v__VERSION__</title>
+<title>Partscope v__VERSION__</title>
 __HEAD_EXTRA__
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 28 9.5v13L16 29 4 22.5v-13z' fill='%232f81f7'/%3E%3Cpath d='M16 3 28 9.5 16 16 4 9.5z' fill='%2379b0ff'/%3E%3Cpath d='M16 16v13l12-6.5v-13z' fill='%231a5fc4'/%3E%3C/svg%3E">
 <style>
@@ -264,7 +264,7 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
 </svg>
 
 <header id="top">
-  <div class="brand"><svg class="logo"><use href="#i-logo"/></svg><b>Offline CAD Viewer</b><span class="ver">v__VERSION__</span></div>
+  <div class="brand"><svg class="logo"><use href="#i-logo"/></svg><b>Partscope</b><span class="ver">v__VERSION__</span></div>
   <button class="tb" id="btn-sidebar" title="Toggle sidebar" aria-pressed="true"><svg><use href="#i-side"/></svg></button>
   <button class="tb primary" id="btn-open" title="Open file (O)"><svg><use href="#i-open"/></svg><span class="lbl">Open</span></button>
   <span class="sep"></span>
@@ -405,13 +405,14 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
 
 <dialog id="about">
   <div class="dlg">
-    <header><svg class="logo"><use href="#i-logo"/></svg><div><h2>Offline CAD Viewer</h2><span class="muted">Version <span class="ver"></span> · <span id="edition"></span></span></div><button class="ib" id="about-close" title="Close"><svg><use href="#i-x"/></svg></button></header>
+    <header><svg class="logo"><use href="#i-logo"/></svg><div><h2>Partscope</h2><span class="muted">Version <span class="ver"></span> · <span id="edition"></span></span></div><button class="ib" id="about-close" title="Close"><svg><use href="#i-x"/></svg></button></header>
     <div class="body">
       <p>A fast, offline viewer for 3D CAD and mesh files. Everything runs on your own device: no file is ever uploaded, and no internet connection is needed.</p>
-      <p><b>Author:</b> Noel Chan<br><b>Project page:</b> <a href="https://github.com/noelchan127/offline-cad-viewer" target="_blank" rel="noopener noreferrer">github.com/noelchan127/offline-cad-viewer</a><br><b>More apps:</b> <a href="https://noelchan127.github.io/" target="_blank" rel="noopener noreferrer">noelchan127.github.io</a></p>
+      <p class="muted">Partscope was called Offline CAD Viewer up to version 1.1.0.</p>
+      <p><b>Author:</b> Noel Chan<br><b>Project page:</b> <a href="https://github.com/noelchan127/partscope" target="_blank" rel="noopener noreferrer">github.com/noelchan127/partscope</a><br><b>More apps:</b> <a href="https://noelchan127.github.io/" target="_blank" rel="noopener noreferrer">noelchan127.github.io</a></p>
       <h3>Get it</h3>
-      <p id="web-line"><b>Web version:</b> <a href="https://noelchan127.github.io/offline-cad-viewer/" target="_blank" rel="noopener noreferrer">noelchan127.github.io/offline-cad-viewer</a> — runs in your browser; after the first visit it also works offline and can be installed as an app.</p>
-      <p><b>Downloads:</b> <a href="https://github.com/noelchan127/offline-cad-viewer/releases/latest" target="_blank" rel="noopener noreferrer">latest release</a> — Windows installer, Windows portable, Android app and a single HTML file you can keep and open in any browser.</p>
+      <p id="web-line"><b>Web version:</b> <a href="https://noelchan127.github.io/partscope/" target="_blank" rel="noopener noreferrer">noelchan127.github.io/partscope</a> — runs in your browser; after the first visit it also works offline and can be installed as an app.</p>
+      <p><b>Downloads:</b> <a href="https://github.com/noelchan127/partscope/releases/latest" target="_blank" rel="noopener noreferrer">latest release</a> — Windows installer, Windows portable, Android app and a single HTML file you can keep and open in any browser.</p>
       <h3>Supported files</h3>
       <p>STEP (.step, .stp), IGES (.iges, .igs) and OpenCASCADE BREP (.brep) are converted to a display mesh in millimetres, with the assembly structure and colours kept. STL, OBJ, PLY and 3MF meshes are shown as stored; these formats carry no units, so millimetres are assumed.</p>
       <h3>Touch (phones and tablets)</h3>

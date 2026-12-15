@@ -1,5 +1,5 @@
 // Builds the viewer into self-contained HTML files.
-//   dist/offline-cad-viewer-v<version>.html  single file to download and open in any browser (also used by the Android app)
+//   dist/partscope-v<version>.html  single file to download and open in any browser (also used by the Android app)
 //   dist/pages/                              web version for GitHub Pages (installable, works offline via a service worker)
 //   dist/tauri/index.html                    page for the Windows app (its security policy is set in desktop/tauri.conf.json)
 import { build, transform } from 'esbuild';
@@ -60,7 +60,7 @@ fs.mkdirSync('dist/pages', { recursive: true });
 fs.mkdirSync('dist/tauri', { recursive: true });
 
 const single = render(CSP.file);
-fs.writeFileSync(`dist/offline-cad-viewer-v${VERSION}.html`, single);
+fs.writeFileSync(`dist/partscope-v${VERSION}.html`, single);
 fs.writeFileSync('dist/tauri/index.html', render(null, '', rustLicences));
 fs.writeFileSync('dist/pages/index.html', render(CSP.pages,
   '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="icon-192.png">\n<meta name="mobile-web-app-capable" content="yes">'));

@@ -1,7 +1,7 @@
 {
-  "name": "Offline CAD Viewer",
-  "short_name": "CAD Viewer",
-  "description": "Fast offline viewer for 3D CAD files: STEP, IGES, BREP, STL, OBJ, PLY and 3MF.",
+  "name": "Partscope",
+  "short_name": "Partscope",
+  "description": "Partscope: fast offline viewer for 3D CAD files: STEP, IGES, BREP, STL, OBJ, PLY and 3MF.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

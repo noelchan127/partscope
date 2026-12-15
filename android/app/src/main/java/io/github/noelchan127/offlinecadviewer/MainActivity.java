@@ -1,5 +1,5 @@
 /*
- * Offline CAD Viewer — Android app shell.
+ * Partscope (formerly Offline CAD Viewer) — Android app shell.
  * Copyright (C) 2026 Noel Chan. GNU GPL v3 or later; see LICENSE.
  *
  * Shows the viewer page (bundled in assets) in a WebView, and adds what a browser page cannot do on its own:
