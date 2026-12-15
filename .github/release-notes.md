@@ -17,11 +17,6 @@ Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD file
 
 The Windows app is not code-signed, so Windows may show "Windows protected your PC" the first time: choose **More info → Run anyway**.
 
-### Changes in v1.1.0
-- About section: new link to all my apps at [noelchan127.github.io](https://noelchan127.github.io/)
-- **Volume and mass.** Properties now shows volume, surface area, mass and centre of mass for the selected parts (or the whole model). Pick a material from the list or enter your own density. Parts that are not closed solids are flagged, because their volume can't be trusted.
-- **Air inside.** New "Air inside…" button under Properties: works out the free volume enclosed by the selected parts, such as an enclosure with its lid and the components inside it, minus the parts themselves. Openings up to a chosen size (cable entries, vents, small gaps) can be treated as closed. Tick **Show the air in 3D** to see the space that was counted, in blue inside the see-through model (it also works with the section view).
-
-### For the next release
+### Changes in v1.1.1
 - **New name: Partscope.** Offline CAD Viewer is now called Partscope. Nothing else changes: same features, and your settings are kept. On Windows, installing this version replaces the old "Offline CAD Viewer" app automatically. On Android it updates the existing app. The web version has moved to [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/); the old address forwards there.
 - Release workflow: more reliable web-version update on GitHub Pages.
