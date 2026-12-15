@@ -49,6 +49,8 @@ jobs:
           bash tests/smoke/get-models.sh models
           (cd tests/ui && npm install --no-save --silent playwright-core@1)
           node tests/ui/check.mjs "$(command -v google-chrome)" "$(ls dist/*.html | head -1)" models/as1-oc-214.stp models/cube.stl
+      - name: Web version update check (a returning visitor gets the new version, never an old copy)
+        run: node tests/ui/web-update.mjs "$(command -v google-chrome)" dist/pages
       - id: ver
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Check release version

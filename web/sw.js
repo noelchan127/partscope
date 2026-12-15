@@ -5,12 +5,15 @@ const CACHE = 'partscope-__VERSION__';
 const FILES = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache (GitHub Pages lets it keep pages for 10 minutes), so a new
+  // version never stores the page of the version it replaces.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith('partscope-') && k !== CACHE).map((k) => caches.delete(k))))
+    // Older versions' copies; 'ocv-' is the name used up to v1.1.0 (Offline CAD Viewer).
+    .then((keys) => Promise.all(keys.filter((k) => (k.startsWith('partscope-') || k.startsWith('ocv-')) && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -19,5 +22,6 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   const url = new URL(req.url);
   const key = req.mode === 'navigate' || url.pathname.endsWith('/index.html') ? './' : req;
-  e.respondWith(caches.match(key, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+  // Only this version's cache: the origin is shared with other apps and older versions, whose copies must never answer.
+  e.respondWith(caches.open(CACHE).then((c) => c.match(key, { ignoreSearch: true })).then((hit) => hit || fetch(req)));
 });

@@ -20,3 +20,6 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 ### Changes in v1.1.1
 - **New name: Partscope.** Offline CAD Viewer is now called Partscope. Nothing else changes: same features, and your settings are kept. On Windows, installing this version replaces the old "Offline CAD Viewer" app automatically. On Android it updates the existing app. The web version has moved to [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/); the old address forwards there.
 - Release workflow: more reliable web-version update on GitHub Pages.
+
+### For the next release
+- Web version: updates reliably even if you had it open in the last few minutes before a new version came out (it could keep showing the previous version).
