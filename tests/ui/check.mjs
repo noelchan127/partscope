@@ -105,6 +105,7 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     await page.selectOption('#display', 'shaded-edges');
     // Rotation has no stop at the top: dragging down a long way carries the camera over the model (it used to stop
     // dead looking straight down), and a standard view turns the model upright again.
+    const settle = async () => { await page.waitForFunction(() => !window.__ocv.animating, null, { timeout: 15000 }); await page.waitForTimeout(50); };
     const camState = () => page.evaluate(() => { const o = window.__ocv, cam = o.camera; const T = o.controls.target;
       const off = cam.position.clone().sub(T).normalize(); return { z: off.z, upZ: cam.up.z }; });
     await page.mouse.move(cx, c.y + c.height * 0.2); await page.mouse.down();
@@ -117,9 +118,9 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     await page.mouse.up();
     check(await page.evaluate(() => { const cam = window.__ocv.camera; return isFinite(cam.position.x) && Math.abs(cam.up.length() - 1) < 1e-6; }), 'sideways drag while upside down keeps a valid camera');
     await page.evaluate(() => window.__ocv.setView('front'));
-    await page.waitForTimeout(500);
+    await settle();
     const front = await camState();
-    check(front.upZ > 0.999 && Math.abs(front.z) < 1e-3, 'Front view turns the model upright again after free rotation');
+    check(front.upZ > 0.999 && Math.abs(front.z) < 1e-3, `Front view turns the model upright again after free rotation (up z ${front.upZ.toFixed(3)}, view z ${front.z.toFixed(3)})`);
     // Side panel width: drag its edge wider, the 3D view shrinks to match, and the width is remembered.
     const sideW = () => page.evaluate(() => document.getElementById('side').getBoundingClientRect().width);
     const g = await page.locator('#side-grip').boundingBox();
@@ -158,12 +159,12 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
       requestAnimationFrame(step);
     }));
     check(perFrame <= 1.2, `resizing draws once per frame (${perFrame.toFixed(2)} renders per frame)`);
-    await page.evaluate(() => window.__ocv.setView('iso')); await page.waitForTimeout(600);
+    await page.evaluate(() => window.__ocv.setView('iso')); await settle();
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).sideWidth) === Math.round(w1), 'side panel width is remembered');
     await page.dblclick('#side-grip');
     check(Math.abs((await sideW()) - 280) < 1, 'double-clicking the edge resets the side panel width');
     await page.evaluate(() => window.__ocv.setView('iso'));
-    await page.waitForTimeout(500);
+    await settle();
     check(await page.evaluate(([x, y]) => !!window.__ocv.pick(x, y), [cx, cy]), 'picking works after free rotation');
     // Moving the window to a screen with other display scaling redraws the 3D view at that sharpness.
     const cdpDpr = await ctx.newCDPSession(page);
@@ -180,12 +181,12 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     // with the perspective camera far away (model tiny).
     await page.keyboard.press('p'); await page.waitForTimeout(300); // ortho
     await page.evaluate(() => window.__ocv.setView('front')); await page.waitForTimeout(80);
-    await page.keyboard.press('p'); await page.waitForTimeout(600); // persp, mid-animation
+    await page.keyboard.press('p'); await settle(); // persp, mid-animation
     const midDist = await page.evaluate(() => window.__ocv.camera.position.distanceTo(window.__ocv.controls.target));
-    await page.evaluate(() => window.__ocv.setView('front')); await page.waitForTimeout(600);
+    await page.evaluate(() => window.__ocv.setView('front')); await settle();
     const fitDist = await page.evaluate(() => window.__ocv.camera.position.distanceTo(window.__ocv.controls.target));
     check(Math.abs(midDist / fitDist - 1) < 0.12, `Ortho to Persp during a view change keeps the model in view (distance ${midDist.toFixed(0)} vs fit ${fitDist.toFixed(0)})`);
-    await page.evaluate(() => window.__ocv.setView('iso')); await page.waitForTimeout(600);
+    await page.evaluate(() => window.__ocv.setView('iso')); await settle();
     // Hiding one part only rebuilds the group (colour) it belongs to; the other groups keep their meshes.
     const reuse = await page.evaluate(() => {
       const o = window.__ocv, ids = () => o.batches.map((b) => b.geometry.uuid);
