@@ -240,6 +240,26 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     }));
     check(rolledMid > 0.2 && rollAfter < 1e-3, `interrupting a view change leaves the view level (roll ${rolledMid.toFixed(2)} mid-turn, ${rollAfter.toFixed(4)} after)`);
     await page.evaluate(() => window.__ocv.setView('iso')); await settle();
+    // Rotation style. Turntable (default) keeps the view level; Free tilts the model any way and may roll it;
+    // switching back to Turntable levels the view again, smoothly.
+    const rollNow = () => page.evaluate(() => { const o = window.__ocv; return new o.camera.position.constructor(1, 0, 0).applyQuaternion(o.camera.quaternion).z; });
+    const setRot = (v) => page.evaluate((v) => { const s = document.getElementById('set-rotation'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
+    const circle = async () => { // a round drag: diagonal moves that add up to a roll in Free mode
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      for (let i = 1; i <= 24; i++) { const a = i / 24 * 2 * Math.PI; await page.mouse.move(cx + 120 * Math.sin(a), cy + 120 - 120 * Math.cos(a)); }
+      await page.mouse.up();
+    };
+    await circle();
+    const rollTurntable = await rollNow();
+    await setRot('free');
+    check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).rotation) === 'free', 'rotation style is remembered');
+    await circle();
+    const rollFree = await rollNow();
+    await setRot('turntable'); await settle();
+    const rollLevelled = await rollNow();
+    check(Math.abs(rollTurntable) < 1e-3 && Math.abs(rollFree) > 0.02 && Math.abs(rollLevelled) < 1e-3,
+      `Turntable stays level, Free can tilt the model, back to Turntable levels it (roll ${rollTurntable.toFixed(4)}, ${rollFree.toFixed(3)}, ${rollLevelled.toFixed(4)})`);
+    await page.evaluate(() => window.__ocv.setView('iso')); await settle();
     // Clicking empty space with nothing selected does no work.
     check(await page.evaluate(() => { const o = window.__ocv; o.selectParts([], false); const el = document.getElementById('info'); el.dataset.mark = '1'; o.selectParts([], false); return el.dataset.mark === '1' && el.querySelector('dl') !== null; }), 'clearing an empty selection leaves the panel alone');
     await page.keyboard.press('m');

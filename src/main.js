@@ -25,7 +25,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 // ---------------------------------------------------------------- settings
-const DEFAULTS = { haptics: true, theme: 'system', up: 'z', quality: 'normal', fileColors: true, display: 'shaded-edges', projection: 'persp', sidebar: true, sideWidth: 280, modelColor: '#b4bac2', material: 'al-cast', customDensity: 2.7,
+const DEFAULTS = { haptics: true, theme: 'system', up: 'z', quality: 'normal', fileColors: true, display: 'shaded-edges', projection: 'persp', rotation: 'turntable', sidebar: true, sideWidth: 280, modelColor: '#b4bac2', material: 'al-cast', customDensity: 2.7,
   shot: { scale: 2, format: 'png', quality: 0.92, bg: 'theme', measures: true } };
 const settings = Object.assign({}, DEFAULTS);
 try { Object.assign(settings, JSON.parse(localStorage.getItem('ocv-settings') || '{}')); } catch (e) { /* storage unavailable */ }
@@ -111,15 +111,23 @@ function screenUp(cam = camera) { return new THREE.Vector3(0, 1, 0).applyQuatern
 const _ro = new THREE.Vector3(), _ru = new THREE.Vector3(), _ra = new THREE.Vector3(), _rq = new THREE.Quaternion();
 // Remove any sideways roll (left over from an interrupted view change), keeping the model upright or upside down
 // as it was. Looking almost straight along the up axis, every roll is level, so nothing changes there.
-function levelCamera(cam = camera, target = controls.target) {
+// The screen up that removes the roll (null if the view is level already or looks along the up axis).
+function levelUp(cam = camera, target = controls.target) {
   const up = upVector();
-  const dir = _ro.copy(target).sub(cam.position).normalize();
-  const level = _ru.copy(up).addScaledVector(dir, -up.dot(dir));
-  if (level.lengthSq() < 1e-4) return;
+  const dir = new THREE.Vector3().subVectors(target, cam.position).normalize();
+  const level = up.addScaledVector(dir, -up.dot(dir));
+  if (level.lengthSq() < 1e-4) return null;
   level.normalize();
-  if (_ra.set(0, 1, 0).applyQuaternion(cam.quaternion).dot(level) < 0) level.negate();
+  const su = screenUp(cam);
+  if (su.dot(level) < 0) level.negate();
+  return su.dot(level) > 0.999999 ? null : level;
+}
+function levelCamera(cam = camera, target = controls.target) {
+  const level = levelUp(cam, target);
+  if (!level) return;
   cam.up.copy(level);
   cam.lookAt(target);
+  cam.updateMatrixWorld(); // zoom to cursor and panning read the matrix before the next frame
 }
 class FreeOrbitControls extends OrbitControls {
   _turn(axis, angle) {
@@ -134,6 +142,8 @@ class FreeOrbitControls extends OrbitControls {
   }
   _rotateLeft(angle) {
     if (!angle) return;
+    // Free (trackball): sideways drags turn about the screen's vertical axis, so the model can be tilted any way.
+    if (settings.rotation === 'free') { this._turn(_ra.set(0, 1, 0).applyQuaternion(this.object.quaternion).normalize(), -angle); return; }
     const up = upVector();
     // Upside down reverses sideways turns (so the model follows the pointer). Decide it with some margin: at the
     // Top and Bottom views the test sits at zero, and a pixel of vertical hand drift used to flip the direction.
@@ -159,7 +169,8 @@ function makeControls() {
   controls.addEventListener('change', requestRender);
   controls.addEventListener('start', () => {
     controls._upsideDown = undefined; // decided afresh for each drag
-    if (anim) { anim = null; levelCamera(); requestRender(); } // a view change cut short can leave the view rolled
+    // A view change cut short can leave the view rolled; Turntable keeps it level (Free allows any roll).
+    if (anim) { anim = null; if (settings.rotation !== 'free') levelCamera(); requestRender(); }
   });
   controls.update();
 }
@@ -200,6 +211,7 @@ function applySize(force) {
   return true;
 }
 function resize(force) {
+  if (capturing) return; // captureImage sets the size back (and draws) when it is done
   // Resizing clears the canvas, so draw again now: waiting for the next frame shows one empty frame (a flash
   // while the side panel is dragged or the window resized).
   if (applySize(force === true)) { if (controls) frame(performance.now()); else requestRender(); }
@@ -1780,6 +1792,14 @@ upSel.addEventListener('change', () => {
   settings.up = upSel.value; saveSettings();
   const su = screenUp(); makeControls(); camera.up.copy(su); controls.update(); // no jump before the turn
   setView('iso');
+});
+const rotSel = $('#set-rotation'); rotSel.value = settings.rotation === 'free' ? 'free' : 'turntable';
+rotSel.addEventListener('change', () => {
+  settings.rotation = rotSel.value; saveSettings();
+  if (settings.rotation === 'turntable' && parts.length) { // turn a tilted view level again, smoothly
+    const level = levelUp();
+    if (level) startAnim(camera.position.clone(), controls.target.clone(), camera.zoom, true, null, level);
+  }
 });
 const qSel = $('#set-quality'); qSel.value = settings.quality;
 qSel.addEventListener('change', async () => {

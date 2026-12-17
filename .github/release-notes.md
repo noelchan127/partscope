@@ -24,6 +24,7 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 ### For the next release
 - Web version: updates reliably even if you had it open in the last few minutes before a new version came out (it could keep showing the previous version).
 - **Free rotation.** You can now keep rotating a model over the top or underneath, with no stop at the top or bottom view. Sideways drags still turn the model about its up axis, so it never tilts sideways on its own. Any standard view (or the axis gizmo) turns it upright again.
+- **Rotation style** (Settings → Rotation): **Turntable** (default) keeps the model upright and spins it about its up axis; **Free** tilts it any way you drag, like a trackball. Switching back to Turntable straightens the view.
 - **Wider side panel.** Drag the right edge of the side panel to make it wider for long part names (double-click the edge to reset). The width is remembered. The model no longer flickers while the panel or window is resized.
 - Smoother and faster: the 3D view is drawn once per frame while the window or side panel is resized (it could be drawn two or three times), hiding, showing or colouring parts only rebuilds the parts concerned, and clicks on empty space or a part respond faster.
 - Moving the window to a screen with different display scaling keeps the 3D view sharp.
