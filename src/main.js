@@ -109,8 +109,21 @@ function screenUp(cam = camera) { return new THREE.Vector3(0, 1, 0).applyQuatern
 // the model keeps following the pointer; up/down drags tilt about the screen's horizontal axis. camera.up is
 // kept as the screen's up, so OrbitControls' own update (pan, zoom to cursor, lookAt) works unchanged.
 const _ro = new THREE.Vector3(), _ru = new THREE.Vector3(), _ra = new THREE.Vector3(), _rq = new THREE.Quaternion();
+// Remove any sideways roll (left over from an interrupted view change), keeping the model upright or upside down
+// as it was. Looking almost straight along the up axis, every roll is level, so nothing changes there.
+function levelCamera(cam = camera, target = controls.target) {
+  const up = upVector();
+  const dir = _ro.copy(target).sub(cam.position).normalize();
+  const level = _ru.copy(up).addScaledVector(dir, -up.dot(dir));
+  if (level.lengthSq() < 1e-4) return;
+  level.normalize();
+  if (_ra.set(0, 1, 0).applyQuaternion(cam.quaternion).dot(level) < 0) level.negate();
+  cam.up.copy(level);
+  cam.lookAt(target);
+}
 class FreeOrbitControls extends OrbitControls {
   _turn(axis, angle) {
+    if (!angle) return;
     const cam = this.object;
     _rq.setFromAxisAngle(axis, angle);
     _ro.copy(cam.position).sub(this.target).applyQuaternion(_rq);
@@ -120,9 +133,13 @@ class FreeOrbitControls extends OrbitControls {
     cam.lookAt(this.target);
   }
   _rotateLeft(angle) {
+    if (!angle) return;
     const up = upVector();
-    const upsideDown = _ra.set(0, 1, 0).applyQuaternion(this.object.quaternion).dot(up) < 0;
-    this._turn(up, upsideDown ? angle : -angle);
+    // Upside down reverses sideways turns (so the model follows the pointer). Decide it with some margin: at the
+    // Top and Bottom views the test sits at zero, and a pixel of vertical hand drift used to flip the direction.
+    const d = _ra.set(0, 1, 0).applyQuaternion(this.object.quaternion).dot(up);
+    if (this._upsideDown === undefined || Math.abs(d) > 0.2) this._upsideDown = d < 0;
+    this._turn(up, this._upsideDown ? angle : -angle);
   }
   _rotateUp(angle) {
     this._turn(_ra.set(1, 0, 0).applyQuaternion(this.object.quaternion).normalize(), -angle);
@@ -140,7 +157,10 @@ function makeControls() {
   controls.rotateSpeed = 0.9;
   controls.zoomSpeed = 1.2;
   controls.addEventListener('change', requestRender);
-  controls.addEventListener('start', () => { anim = null; });
+  controls.addEventListener('start', () => {
+    controls._upsideDown = undefined; // decided afresh for each drag
+    if (anim) { anim = null; levelCamera(); requestRender(); } // a view change cut short can leave the view rolled
+  });
   controls.update();
 }
 
@@ -151,7 +171,9 @@ function requestRender() {
   if (renderQueued) return;
   renderQueued = requestAnimationFrame(frame);
 }
+let capturing = false; // captureImage has the renderer set up for the picture
 function frame(now) {
+  if (capturing) { renderQueued = 0; return; } // drawn again when the screenshot is done
   if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = 0; } // drawn now: don't draw again this frame
   applySize(); // a size change since the last frame: apply it now, so this frame is drawn only once
   if (anim) stepAnim(now);
@@ -190,9 +212,12 @@ function setOrthoFrustum() {
 }
 new ResizeObserver(resize).observe(viewport);
 // Moving the window to a screen with a different display scaling changes no element size, but fires these.
-window.addEventListener('resize', () => resize());
+const pixelRatioChanged = () => Math.min(window.devicePixelRatio || 1, 2) !== renderer.getPixelRatio();
+window.addEventListener('resize', () => { if (pixelRatioChanged()) resize(true); });
 (function watchPixelRatio() {
-  window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => { resize(); watchPixelRatio(); }, { once: true });
+  const r = window.devicePixelRatio || 1; // a band, as fractional scaling (125 %, 150 %) may not match exactly
+  window.matchMedia(`(min-resolution: ${r - 0.005}dppx) and (max-resolution: ${r + 0.005}dppx)`)
+    .addEventListener('change', () => { if (pixelRatioChanged()) resize(true); watchPixelRatio(); }, { once: true });
 })();
 // ---------------------------------------------------------------- model data
 // part = { id, name, pos, nrm, idx, edges, color, tris, visible, node, bbox }
@@ -316,9 +341,11 @@ function rebuildBatches() {
   const sameParts = (a, b) => a.length === b.length && a.every((p, i) => p === b[i]);
   for (const [k, list] of groups) {
     // Hiding, showing or recolouring some parts leaves the other groups as they were: keep those meshes.
-    const i = old.findIndex((m) => m.userData.colorKey === k && sameParts(m.userData.parts, list));
+    // Same parts with another colour (recolouring) keep their geometry too; only the material changes.
+    let i = old.findIndex((m) => m.userData.colorKey === k && sameParts(m.userData.parts, list));
+    if (i < 0) i = old.findIndex((m) => sameParts(m.userData.parts, list));
     let mesh;
-    if (i >= 0) { mesh = old[i]; old.splice(i, 1); mesh.material = mesh.userData.shadedMat = shadedMaterial(k); }
+    if (i >= 0) { mesh = old[i]; old.splice(i, 1); mesh.userData.colorKey = k; mesh.material = mesh.userData.shadedMat = shadedMaterial(k); }
     else {
       const { geometry, triPart } = concatParts(list);
       mesh = new THREE.Mesh(geometry, shadedMaterial(k));
@@ -332,9 +359,9 @@ function rebuildBatches() {
     batches.push(mesh);
   }
   old.forEach(disposeObj);
-  rebuildEdges();
-  rebuildHighlight();
-  updateDisplayMaterials();
+  const vis = parts.filter((p) => p.visible);
+  if (!edgeLines || !sameParts(edgeParts, vis)) rebuildEdges(); // edges only change with what is shown
+  rebuildHighlight(); // also updates the display materials
   applySection();
   // Build picking acceleration structures when the browser is idle.
   clearTimeout(bvhTimer);
@@ -349,8 +376,10 @@ const idle = (fn) => ('requestIdleCallback' in window ? requestIdleCallback(fn, 
 function ensureBVH(mesh) {
   if (!mesh.geometry.boundsTree) mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { maxLeafSize: 12, indirect: true }) // indirect: keep triangle order so faceIndex still maps to the right part;
 }
+let edgeParts = []; // the parts whose edges edgeLines holds
 function rebuildEdges() {
   disposeObj(edgeLines); edgeLines = null;
+  edgeParts = parts.filter((p) => p.visible);
   let n = 0;
   for (const p of parts) if (p.visible && p.edges) n += p.edges.length;
   if (!n) return;
@@ -459,6 +488,7 @@ function startAnim(toPos, toTarget, toZoom, animate, toHalfH = null, toUp = null
   const up = toUp || screenUp();
   if (!animate || !isFinite(fromDist) || fromDist === 0) {
     if (toHalfH !== null) { orthoHalfH = toHalfH; setOrthoFrustum(); }
+    anim = null; // a jump (e.g. a newly opened model) replaces any view change still running
     camera.position.copy(toPos); controls.target.copy(toTarget); camera.up.copy(up); camera.zoom = toZoom; camera.updateProjectionMatrix();
     controls.update(); requestRender(); return;
   }
@@ -472,7 +502,7 @@ function startAnim(toPos, toTarget, toZoom, animate, toHalfH = null, toUp = null
 const _q = new THREE.Quaternion();
 function stepAnim(now) {
   const a = anim;
-  let t = Math.min(1, (now - a.t0) / a.dur);
+  const t = Math.min(1, Math.max(0, (now - a.t0) / a.dur)); // the frame time can be a little before t0
   const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   _q.copy(a.fromQ).slerp(a.toQ, e);
   const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(_q);
@@ -1526,6 +1556,7 @@ async function captureImage(o) {
     overlayRoot.add(fatMeasure);
   }
   let blob;
+  capturing = true;
   try {
     renderer.setPixelRatio(1);
     renderer.setSize(W, H, false);
@@ -1569,8 +1600,8 @@ async function captureImage(o) {
     edgeMat.color.copy(prev.edge); hiddenLineMat.color.copy(prev.hidden);
     ptsMat.size = prev.pts; hoverPt.visible = prev.hover;
     renderer.setPixelRatio(prev.pr);
-    resize(true);
-    requestRender();
+    capturing = false;
+    resize(true); // draws the normal view again
   }
   if (!blob) throw new Error('the image could not be created');
   return { blob, W, H };
@@ -1783,11 +1814,12 @@ mqMobile.addEventListener('change', () => { document.body.classList.remove('draw
 applySidebar();
 
 // Side panel width: drag its right edge (or use the arrow keys on it); double-click resets. Desktop layout only.
-const SIDE_MIN = 200, SIDE_DEFAULT = DEFAULTS.sideWidth;
+const SIDE_MIN = 220, SIDE_DEFAULT = DEFAULTS.sideWidth;
 function sideMax() { return Math.max(SIDE_MIN, Math.min(900, window.innerWidth - 360)); }
 function applySideWidth() {
   const w = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, Number(settings.sideWidth) || SIDE_DEFAULT)));
   document.body.style.setProperty('--side-w', w + 'px');
+  sideGrip.setAttribute('aria-valuenow', w); sideGrip.setAttribute('aria-valuemin', SIDE_MIN); sideGrip.setAttribute('aria-valuemax', Math.round(sideMax()));
   return w;
 }
 function setSideWidth(w) { settings.sideWidth = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, w))); applySideWidth(); }

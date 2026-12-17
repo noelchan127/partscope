@@ -56,12 +56,13 @@ kbd{font:11px var(--mono);color:var(--muted);border:1px solid var(--border);bord
 .field select{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:4px 6px}
 /* sidebar */
 #side{grid-area:side;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--border);min-height:0;min-width:0;overflow:hidden;position:relative}
-#side-grip{position:absolute;top:0;right:0;bottom:0;width:7px;z-index:6;cursor:col-resize;touch-action:none}
-#side-grip::after{content:"";position:absolute;top:0;bottom:0;right:0;width:3px;background:transparent;transition:background .12s}
+#side-grip{position:absolute;top:0;left:0;bottom:0;width:7px;z-index:6;cursor:col-resize;touch-action:none}
+#side-grip::after{content:"";position:absolute;top:0;bottom:0;left:0;width:3px;background:transparent;transition:background .12s}
+body.no-sidebar #side-grip{display:none}
 #side-grip:hover::after,#side-grip:focus-visible::after,body.side-resizing #side-grip::after{background:var(--accent)}
 #side-grip:focus-visible{outline:none}
 body.side-resizing{cursor:col-resize;user-select:none}
-body.side-resizing #viewport{pointer-events:none}
+body.side-resizing #c{pointer-events:none}
 .ph{display:flex;align-items:center;gap:6px;padding:10px 10px 6px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
 .ph .cnt{text-transform:none;letter-spacing:0;font-weight:400}
 .ph .acts{margin-left:auto;display:flex;gap:2px}
@@ -204,7 +205,7 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
 .dlg footer .tb:not(.primary){border-color:var(--border)}
 [hidden]{display:none!important}
 /* touch devices: bigger targets */
-@media (pointer:coarse){.tr{height:36px}.tr .tw,.tr .eye{width:30px;height:30px}.ib{width:34px;height:34px}.pop button.mi{padding:11px 12px}}
+@media (pointer:coarse){#side-grip{width:16px}.tr{height:36px}.tr .tw,.tr .eye{width:30px;height:30px}.ib{width:34px;height:34px}.pop button.mi{padding:11px 12px}}
 /* phones */
 @media (max-width:760px){
   html,body{height:100%;height:100dvh;overscroll-behavior:none}
@@ -349,10 +350,10 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
     </div>
     <div id="info"></div>
   </div>
-  <div id="side-grip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize. Double-click to reset."></div>
 </aside>
 
 <main id="viewport">
+  <div id="side-grip" role="separator" aria-orientation="vertical" aria-controls="side" aria-label="Resize the side panel" tabindex="0" title="Drag to resize the side panel. Double-click to reset."></div>
   <canvas id="c" tabindex="0"></canvas>
   <div id="labels"></div>
   <svg id="gizmo" viewBox="0 0 100 100" aria-label="Axis orientation, click an axis to look along it"></svg>

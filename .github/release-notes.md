@@ -28,3 +28,6 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Smoother and faster: the 3D view is drawn once per frame while the window or side panel is resized (it could be drawn two or three times), hiding, showing or colouring parts only rebuilds the parts concerned, and clicks on empty space or a part respond faster.
 - Moving the window to a screen with different display scaling keeps the 3D view sharp.
 - Fixed: switching between Persp and Ortho while the view was still moving could leave the model very small.
+- Fixed: dragging sideways from the Top or Bottom view could make the model twitch back and forth.
+- Fixed: grabbing the model while it was still turning to a standard view could leave it tilted sideways.
+- Fixed: the side panel's resize edge could get in the way of its scroll bar. It is also easier to grab on touch screens and works with the arrow keys.

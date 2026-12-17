@@ -161,6 +161,22 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     check(perFrame <= 1.2, `resizing draws once per frame (${perFrame.toFixed(2)} renders per frame)`);
     await page.evaluate(() => window.__ocv.setView('iso')); await settle();
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).sideWidth) === Math.round(w1), 'side panel width is remembered');
+    // The grip sits beside the panel, not on its scrollbars.
+    const gripSpot = await page.evaluate(() => { const sb = document.getElementById('side').getBoundingClientRect(); const g = document.getElementById('side-grip').getBoundingClientRect();
+      const el = document.elementFromPoint(sb.right - 3, sb.top + sb.height / 2); return { inSide: document.getElementById('side').contains(el), gripLeft: Math.round(g.left - sb.right) }; });
+    check(gripSpot.inSide && Math.abs(gripSpot.gripLeft) <= 1, `the resize grip does not cover the side panel's scrollbar (${JSON.stringify(gripSpot)})`);
+    // Keyboard: arrows resize, Home resets.
+    await page.focus('#side-grip');
+    const kw0 = await sideW(); await page.keyboard.press('ArrowRight'); const kw1 = await sideW(); await page.keyboard.press('Home'); const kw2 = await sideW();
+    check(kw1 - kw0 === 16 && kw2 === 280, `the grip resizes with the arrow keys and Home resets (${kw0} -> ${kw1} -> ${kw2})`);
+    // A narrower window squeezes the panel without forgetting the chosen width.
+    await page.evaluate(() => { const g = document.getElementById('side-grip'); g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })); for (let i = 0; i < 5; i++) g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })); });
+    const wide = await sideW();
+    await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(250);
+    const squeezed = await sideW();
+    await page.setViewportSize({ width: 1400, height: 900 }); await page.waitForTimeout(250);
+    const back = await sideW();
+    check(wide === 280 + 6 * 64 && squeezed === 900 - 360 && back === wide, `a narrow window squeezes the panel and the width comes back (${wide} -> ${squeezed} -> ${back})`);
     await page.dblclick('#side-grip');
     check(Math.abs((await sideW()) - 280) < 1, 'double-clicking the edge resets the side panel width');
     await page.evaluate(() => window.__ocv.setView('iso'));
@@ -196,6 +212,34 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
       return { groups: before.length, kept: mid.filter((u) => before.includes(u)).length };
     });
     check(reuse && reuse.kept >= reuse.groups - 1, `hiding a part keeps the other colour groups (${reuse && reuse.kept} of ${reuse && reuse.groups} kept)`);
+    // Top view: a sideways drag with a little vertical hand drift keeps turning one way (it used to flip back and
+    // forth, because Top sits right at the edge of the upside-down test).
+    await page.evaluate(() => window.__ocv.setView('top')); await settle();
+    const spin = () => page.evaluate(() => { const u = window.__ocv.camera.up; return Math.atan2(u.y, u.x); });
+    let a0 = await spin(), dirs = [];
+    await page.mouse.move(cx, cy); await page.mouse.down();
+    for (let i = 1; i <= 16; i++) { await page.mouse.move(cx + i * 6, cy + (i % 2 ? 1 : -1)); const a = await spin(); let d = a - a0; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; if (Math.abs(d) > 1e-4) dirs.push(Math.sign(d)); a0 = a; }
+    await page.mouse.up();
+    check(dirs.length > 10 && dirs.every((d) => d === dirs[0]), `sideways drag at Top view turns one way only (${dirs.join(' ')})`);
+    // A view change cut short (upside down to Front, then a drag starts) leaves the view level, not rolled.
+    await page.evaluate(() => window.__ocv.setView('front')); await settle();
+    await page.evaluate(() => { const o = window.__ocv; o.camera.up.negate(); o.controls.update(); }); // Front, upside down
+    // Cut it short in the page itself, at a frame where the view is rolled, the way a drag start does.
+    const { rolledMid, rollAfter } = await page.evaluate(() => new Promise((res) => {
+      const o = window.__ocv, roll = () => Math.abs(new o.camera.position.constructor(1, 0, 0).applyQuaternion(o.camera.quaternion).z);
+      o.setView('front'); // turning upright again rolls the view on the way
+      const t0 = performance.now();
+      const poll = () => {
+        const r = roll();
+        if (r > 0.2 || performance.now() - t0 > 10000) {
+          o.controls.dispatchEvent({ type: 'start' }); o.controls._rotateLeft(0.02); o.controls.update(); o.controls.dispatchEvent({ type: 'end' });
+          res({ rolledMid: r, rollAfter: roll() });
+        } else requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    }));
+    check(rolledMid > 0.2 && rollAfter < 1e-3, `interrupting a view change leaves the view level (roll ${rolledMid.toFixed(2)} mid-turn, ${rollAfter.toFixed(4)} after)`);
+    await page.evaluate(() => window.__ocv.setView('iso')); await settle();
     // Clicking empty space with nothing selected does no work.
     check(await page.evaluate(() => { const o = window.__ocv; o.selectParts([], false); const el = document.getElementById('info'); el.dataset.mark = '1'; o.selectParts([], false); return el.dataset.mark === '1' && el.querySelector('dl') !== null; }), 'clearing an empty selection leaves the panel alone');
     await page.keyboard.press('m');
