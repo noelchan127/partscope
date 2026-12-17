@@ -103,6 +103,40 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     await page.selectOption('#display', 'wire');
     check(await page.evaluate(([x, y]) => !!window.__ocv.pick(x, y), [cx, cy]), 'picking works (edges only)');
     await page.selectOption('#display', 'shaded-edges');
+    // Rotation has no stop at the top: dragging down a long way carries the camera over the model (it used to stop
+    // dead looking straight down), and a standard view turns the model upright again.
+    const camState = () => page.evaluate(() => { const o = window.__ocv, cam = o.camera; const T = o.controls.target;
+      const off = cam.position.clone().sub(T).normalize(); return { z: off.z, upZ: cam.up.z }; });
+    await page.mouse.move(cx, c.y + c.height * 0.2); await page.mouse.down();
+    for (let i = 1; i <= 20; i++) await page.mouse.move(cx, c.y + c.height * (0.2 + 0.03 * i));
+    await page.mouse.up();
+    const over = await camState();
+    check(over.upZ < 0, `rotation goes over the top without stopping (screen up z ${over.upZ.toFixed(2)})`);
+    await page.mouse.move(cx, c.y + c.height * 0.3); await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(cx + c.width * 0.02 * i, c.y + c.height * 0.3);
+    await page.mouse.up();
+    check(await page.evaluate(() => { const cam = window.__ocv.camera; return isFinite(cam.position.x) && Math.abs(cam.up.length() - 1) < 1e-6; }), 'sideways drag while upside down keeps a valid camera');
+    await page.evaluate(() => window.__ocv.setView('front'));
+    await page.waitForTimeout(500);
+    const front = await camState();
+    check(front.upZ > 0.999 && Math.abs(front.z) < 1e-3, 'Front view turns the model upright again after free rotation');
+    // Side panel width: drag its edge wider, the 3D view shrinks to match, and the width is remembered.
+    const sideW = () => page.evaluate(() => document.getElementById('side').getBoundingClientRect().width);
+    const g = await page.locator('#side-grip').boundingBox();
+    const w0 = await sideW();
+    await page.mouse.move(g.x + g.width / 2, g.y + 200); await page.mouse.down();
+    await page.mouse.move(g.x + 80, g.y + 200, { steps: 5 }); await page.mouse.move(g.x + 150, g.y + 200, { steps: 5 });
+    await page.mouse.up();
+    const w1 = await sideW();
+    check(Math.abs(w1 - (w0 + 150)) < 4, `side panel widens when its edge is dragged (${w0} -> ${w1} px)`);
+    const c2 = await page.locator('#c').boundingBox();
+    check(Math.abs(c2.x - c.x - (w1 - w0)) < 4 && Math.abs(c.width - c2.width - (w1 - w0)) < 4, 'the 3D view shrinks to make room for the wider side panel');
+    check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).sideWidth) === Math.round(w1), 'side panel width is remembered');
+    await page.dblclick('#side-grip');
+    check(Math.abs((await sideW()) - 280) < 1, 'double-clicking the edge resets the side panel width');
+    await page.evaluate(() => window.__ocv.setView('iso'));
+    await page.waitForTimeout(500);
+    check(await page.evaluate(([x, y]) => !!window.__ocv.pick(x, y), [cx, cy]), 'picking works after free rotation');
     await page.keyboard.press('m');
     await page.mouse.click(c.x + c.width * 0.42, c.y + c.height * 0.55);
     await page.mouse.click(c.x + c.width * 0.6, c.y + c.height * 0.45);

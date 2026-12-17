@@ -32,8 +32,8 @@ STEP, IGES and BREP files are read with [Open CASCADE Technology](https://dev.op
 
 ## Features
 
-- Model tree: show, hide, isolate and select parts; size and centre of any selection
-- Standard views, clickable axis gizmo, perspective and orthographic
+- Model tree: show, hide, isolate and select parts; size and centre of any selection; the side panel can be widened for long part names
+- Free rotation (over the top and underneath), standard views, clickable axis gizmo, perspective and orthographic
 - Display styles: shaded with edges, shaded, hidden line, X-ray, edges only (real CAD face edges for STEP)
 - Section view along X, Y or Z
 - Point-to-point measuring with vertex snapping and ΔX / ΔY / ΔZ

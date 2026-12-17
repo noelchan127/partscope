@@ -15,7 +15,7 @@ __HEAD_EXTRA__
 [data-theme=dark]{--bg:#121417;--panel:#1a1d21;--panel2:#202429;--fg:#e6e8eb;--muted:#9aa2ad;--border:#2c3137;--hover:#262a30;--accent:#4c8dff;--accent-fg:#fff;--accent-soft:#1d2b45;--vp-top:#2a2f36;--vp-bot:#15181b;--vp-solid:#1b1e22;--shadow:0 8px 28px rgba(0,0,0,.45);color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{font:13px/1.45 var(--font);background:var(--bg);color:var(--fg);display:grid;grid-template-rows:48px 1fr 26px;grid-template-columns:280px 1fr;grid-template-areas:"top top" "side main" "status status";overflow:hidden}
+body{font:13px/1.45 var(--font);background:var(--bg);color:var(--fg);display:grid;grid-template-rows:48px 1fr 26px;grid-template-columns:var(--side-w,280px) 1fr;grid-template-areas:"top top" "side main" "status status";overflow:hidden}
 body.no-sidebar{grid-template-columns:0 1fr}
 body.no-sidebar #side{visibility:hidden}
 #tools{display:contents}
@@ -55,7 +55,13 @@ kbd{font:11px var(--mono);color:var(--muted);border:1px solid var(--border);bord
 .field{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 8px}
 .field select{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:4px 6px}
 /* sidebar */
-#side{grid-area:side;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--border);min-height:0;min-width:0;overflow:hidden}
+#side{grid-area:side;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--border);min-height:0;min-width:0;overflow:hidden;position:relative}
+#side-grip{position:absolute;top:0;right:0;bottom:0;width:7px;z-index:6;cursor:col-resize;touch-action:none}
+#side-grip::after{content:"";position:absolute;top:0;bottom:0;right:0;width:3px;background:transparent;transition:background .12s}
+#side-grip:hover::after,#side-grip:focus-visible::after,body.side-resizing #side-grip::after{background:var(--accent)}
+#side-grip:focus-visible{outline:none}
+body.side-resizing{cursor:col-resize;user-select:none}
+body.side-resizing #viewport{pointer-events:none}
 .ph{display:flex;align-items:center;gap:6px;padding:10px 10px 6px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
 .ph .cnt{text-transform:none;letter-spacing:0;font-weight:400}
 .ph .acts{margin-left:auto;display:flex;gap:2px}
@@ -221,6 +227,7 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
   .pop.pop-top{top:calc(52px + env(safe-area-inset-top));bottom:auto}
   #side{position:fixed;left:0;top:calc(48px + env(safe-area-inset-top));bottom:0;width:min(86vw,340px);z-index:40;transform:translateX(-102%);transition:transform .2s ease;visibility:visible!important;box-shadow:var(--shadow)}
   body.drawer-open #side{transform:none}
+  #side-grip{display:none} /* phone drawer keeps its own width */
   body.drawer-open #drawer-bd{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.35)}
   #viewport{margin-bottom:0}
   #gizmo{bottom:calc(84px + env(safe-area-inset-bottom));right:6px;width:84px;height:84px}
@@ -342,6 +349,7 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
     </div>
     <div id="info"></div>
   </div>
+  <div id="side-grip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize. Double-click to reset."></div>
 </aside>
 
 <main id="viewport">

@@ -25,7 +25,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 // ---------------------------------------------------------------- settings
-const DEFAULTS = { haptics: true, theme: 'system', up: 'z', quality: 'normal', fileColors: true, display: 'shaded-edges', projection: 'persp', sidebar: true, modelColor: '#b4bac2', material: 'al-cast', customDensity: 2.7,
+const DEFAULTS = { haptics: true, theme: 'system', up: 'z', quality: 'normal', fileColors: true, display: 'shaded-edges', projection: 'persp', sidebar: true, sideWidth: 280, modelColor: '#b4bac2', material: 'al-cast', customDensity: 2.7,
   shot: { scale: 2, format: 'png', quality: 0.92, bg: 'theme', measures: true } };
 const settings = Object.assign({}, DEFAULTS);
 try { Object.assign(settings, JSON.parse(localStorage.getItem('ocv-settings') || '{}')); } catch (e) { /* storage unavailable */ }
@@ -102,11 +102,37 @@ let orthoHalfH = 100;
 let controls = null;
 
 function upVector() { return settings.up === 'y' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1); }
+// The screen's up direction for the current camera.
+function screenUp(cam = camera) { return new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion); }
+// Orbit with no stop at the top or bottom: the camera can go over the model and see it upside down.
+// Sideways drags still turn about the model's up axis (so the view never rolls), reversed when upside down so
+// the model keeps following the pointer; up/down drags tilt about the screen's horizontal axis. camera.up is
+// kept as the screen's up, so OrbitControls' own update (pan, zoom to cursor, lookAt) works unchanged.
+const _ro = new THREE.Vector3(), _ru = new THREE.Vector3(), _ra = new THREE.Vector3(), _rq = new THREE.Quaternion();
+class FreeOrbitControls extends OrbitControls {
+  _turn(axis, angle) {
+    const cam = this.object;
+    _rq.setFromAxisAngle(axis, angle);
+    _ro.copy(cam.position).sub(this.target).applyQuaternion(_rq);
+    _ru.set(0, 1, 0).applyQuaternion(cam.quaternion).applyQuaternion(_rq);
+    cam.position.copy(this.target).add(_ro);
+    cam.up.copy(_ru);
+    cam.lookAt(this.target);
+  }
+  _rotateLeft(angle) {
+    const up = upVector();
+    const upsideDown = _ra.set(0, 1, 0).applyQuaternion(this.object.quaternion).dot(up) < 0;
+    this._turn(up, upsideDown ? angle : -angle);
+  }
+  _rotateUp(angle) {
+    this._turn(_ra.set(1, 0, 0).applyQuaternion(this.object.quaternion).normalize(), -angle);
+  }
+}
 function makeControls() {
   const target = controls ? controls.target.clone() : new THREE.Vector3();
   if (controls) controls.dispose();
   persp.up.copy(upVector()); ortho.up.copy(upVector());
-  controls = new OrbitControls(camera, canvas);
+  controls = new FreeOrbitControls(camera, canvas);
   controls.target.copy(target);
   controls.enableDamping = false;
   controls.screenSpacePanning = true;
@@ -380,6 +406,7 @@ function fitTo(box, dir, animate = true) {
   if (box.isEmpty()) return;
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   const R = Math.max(sphere.radius, 1e-3);
+  const dirGiven = !!dir;
   dir = (dir || camera.position.clone().sub(controls.target)).normalize();
   if (!isFinite(dir.x) || dir.lengthSq() === 0) dir = viewDir('iso');
   let dist, zoom = 1, toHalfH = null;
@@ -394,9 +421,10 @@ function fitTo(box, dir, animate = true) {
     zoom = 1;
   }
   const toPos = sphere.center.clone().addScaledVector(dir, dist);
-  startAnim(toPos, sphere.center.clone(), zoom, animate, toHalfH);
+  // A view direction given (standard view, axis gizmo, new model) also turns the model upright again.
+  startAnim(toPos, sphere.center.clone(), zoom, animate, toHalfH, dirGiven ? upVector() : null);
 }
-function startAnim(toPos, toTarget, toZoom, animate, toHalfH = null) {
+function startAnim(toPos, toTarget, toZoom, animate, toHalfH = null, toUp = null) {
   // Orthographic: animate the visible height in step with the camera instead of jumping to it.
   const fromHalfH = orthoHalfH / (camera === ortho ? camera.zoom : 1);
   const fromTarget = controls.target.clone();
@@ -404,13 +432,17 @@ function startAnim(toPos, toTarget, toZoom, animate, toHalfH = null) {
   const fromDist = fromDir.length(); fromDir.normalize();
   const toDir = toPos.clone().sub(toTarget);
   const toDist = toDir.length(); toDir.normalize();
+  const up = toUp || screenUp();
   if (!animate || !isFinite(fromDist) || fromDist === 0) {
     if (toHalfH !== null) { orthoHalfH = toHalfH; setOrthoFrustum(); }
-    camera.position.copy(toPos); controls.target.copy(toTarget); camera.zoom = toZoom; camera.updateProjectionMatrix();
+    camera.position.copy(toPos); controls.target.copy(toTarget); camera.up.copy(up); camera.zoom = toZoom; camera.updateProjectionMatrix();
     controls.update(); requestRender(); return;
   }
   if (toHalfH !== null) { orthoHalfH = fromHalfH; camera.zoom = 1; setOrthoFrustum(); toZoom = 1; }
-  anim = { t0: performance.now(), dur: 320, fromTarget, toTarget, fromDir, toDir, fromDist, toDist, fromZoom: camera.zoom, toZoom, fromHalfH, toHalfH };
+  // Turn the whole camera orientation (direction and which way is up), so leaving an upside-down view is smooth too.
+  const fromQ = camera.quaternion.clone();
+  const toQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(toPos, toTarget, up));
+  anim = { t0: performance.now(), dur: 320, fromTarget, toTarget, fromQ, toQ, fromDist, toDist, fromZoom: camera.zoom, toZoom, fromHalfH, toHalfH };
   requestRender();
 }
 const _q = new THREE.Quaternion();
@@ -418,11 +450,9 @@ function stepAnim(now) {
   const a = anim;
   let t = Math.min(1, (now - a.t0) / a.dur);
   const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-  _q.setFromUnitVectors(a.fromDir, a.toDir);
-  const dir = a.fromDir.clone().applyQuaternion(new THREE.Quaternion().slerp(_q, e));
-  if (a.fromDir.dot(a.toDir) < -0.999) { // opposite views: rotate around the up axis
-    dir.copy(a.fromDir).applyAxisAngle(upVector(), Math.PI * e);
-  }
+  _q.copy(a.fromQ).slerp(a.toQ, e);
+  const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(_q);
+  camera.up.set(0, 1, 0).applyQuaternion(_q);
   controls.target.lerpVectors(a.fromTarget, a.toTarget, e);
   camera.position.copy(controls.target).addScaledVector(dir, a.fromDist + (a.toDist - a.fromDist) * e);
   camera.zoom = a.fromZoom + (a.toZoom - a.fromZoom) * e;
@@ -434,6 +464,7 @@ function stepAnim(now) {
 function setView(name) { if (parts.length) fitTo(computeBounds(), viewDir(name)); }
 function setProjection(p) {
   if (p === settings.projection && controls) return;
+  const up = screenUp();
   const target = controls.target.clone();
   const dir = camera.position.clone().sub(target);
   let dist = dir.length(); dir.normalize();
@@ -452,6 +483,7 @@ function setProjection(p) {
   }
   settings.projection = p; saveSettings();
   makeControls();
+  camera.up.copy(up); // keep the view as it was, even upside down
   controls.target.copy(target); controls.update();
   $('#btn-proj').setAttribute('aria-pressed', String(p === 'ortho'));
   $('#btn-proj .lbl').textContent = p === 'ortho' ? 'Ortho' : 'Persp';
@@ -1721,6 +1753,41 @@ function applySidebar() {
 mqMobile.addEventListener('change', () => { document.body.classList.remove('drawer-open'); applySidebar(); });
 applySidebar();
 
+// Side panel width: drag its right edge (or use the arrow keys on it); double-click resets. Desktop layout only.
+const SIDE_MIN = 200, SIDE_DEFAULT = DEFAULTS.sideWidth;
+function sideMax() { return Math.max(SIDE_MIN, Math.min(900, window.innerWidth - 360)); }
+function applySideWidth() {
+  const w = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, Number(settings.sideWidth) || SIDE_DEFAULT)));
+  document.body.style.setProperty('--side-w', w + 'px');
+  return w;
+}
+function setSideWidth(w) { settings.sideWidth = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, w))); applySideWidth(); }
+const sideGrip = $('#side-grip');
+let sideDrag = null;
+sideGrip.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  sideGrip.setPointerCapture(e.pointerId);
+  sideDrag = { x: e.clientX, w: $('#side').getBoundingClientRect().width };
+  document.body.classList.add('side-resizing');
+});
+sideGrip.addEventListener('pointermove', (e) => { if (sideDrag) setSideWidth(sideDrag.w + e.clientX - sideDrag.x); });
+const endSideDrag = () => { if (!sideDrag) return; sideDrag = null; document.body.classList.remove('side-resizing'); saveSettings(); };
+sideGrip.addEventListener('pointerup', endSideDrag);
+sideGrip.addEventListener('pointercancel', endSideDrag);
+sideGrip.addEventListener('lostpointercapture', endSideDrag);
+sideGrip.addEventListener('dblclick', () => { setSideWidth(SIDE_DEFAULT); saveSettings(); });
+sideGrip.addEventListener('keydown', (e) => {
+  const step = e.shiftKey ? 64 : 16;
+  const d = { ArrowLeft: -step, ArrowRight: step }[e.key];
+  if (d) { setSideWidth($('#side').getBoundingClientRect().width + d); saveSettings(); }
+  else if (e.key === 'Home' || e.key === 'Enter') { setSideWidth(SIDE_DEFAULT); saveSettings(); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+window.addEventListener('resize', applySideWidth); // keep it within the window, without changing the saved width
+applySideWidth();
+
 // Toolbar: always fits. Labels go first, then the app name, measured against the real width
 // (label lengths change with fonts and display scaling, so fixed breakpoints are not enough).
 function fitToolbar() {
@@ -1797,4 +1864,4 @@ setStatus('Ready — open or drop a file');
 const warm = () => { getOcct().then(() => setStatus(parts.length ? $('#status-msg').textContent : 'Ready — STEP engine loaded')).catch(() => {}); };
 if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 2500 }); else setTimeout(warm, 1200);
 // Test hook (used by the automated tests only).
-window.__ocv = { runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts };
+window.__ocv = { get camera() { return camera; }, get controls() { return controls; }, runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts };
