@@ -170,7 +170,9 @@ function resize() {
   persp.aspect = w / h;
   persp.updateProjectionMatrix();
   setOrthoFrustum();
-  requestRender();
+  // Resizing clears the canvas, so draw again now: waiting for the next frame shows one empty frame (a flash
+  // while the side panel is dragged or the window resized).
+  if (controls) frame(performance.now()); else requestRender();
 }
 function setOrthoFrustum() {
   const w = viewport.clientWidth || 1, h = viewport.clientHeight || 1;

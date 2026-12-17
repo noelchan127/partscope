@@ -131,6 +131,20 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     check(Math.abs(w1 - (w0 + 150)) < 4, `side panel widens when its edge is dragged (${w0} -> ${w1} px)`);
     const c2 = await page.locator('#c').boundingBox();
     check(Math.abs(c2.x - c.x - (w1 - w0)) < 4 && Math.abs(c.width - c2.width - (w1 - w0)) < 4, 'the 3D view shrinks to make room for the wider side panel');
+    // The 3D view must never show an empty frame while it is resized (the model used to flash during the drag).
+    const blank = await page.evaluate(() => new Promise((res) => {
+      const cv = document.getElementById('c'), vp = document.getElementById('viewport');
+      const ro = new ResizeObserver(() => { // runs after the app's own resize handler, before the screen updates
+        ro.disconnect();
+        const t = new OffscreenCanvas(cv.width, cv.height), x = t.getContext('2d'); x.drawImage(cv, 0, 0);
+        const d = x.getImageData(0, 0, t.width, t.height).data; let n = 0;
+        for (let i = 3; i < d.length; i += 16) if (d[i] > 0) n++;
+        res(n === 0);
+      });
+      ro.observe(vp);
+      document.body.style.setProperty('--side-w', (document.getElementById('side').getBoundingClientRect().width + 40) + 'px');
+    }));
+    check(!blank, 'the 3D view is redrawn straight away when the side panel is resized (no flash)');
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).sideWidth) === Math.round(w1), 'side panel width is remembered');
     await page.dblclick('#side-grip');
     check(Math.abs((await sideW()) - 280) < 1, 'double-clicking the edge resets the side panel width');
