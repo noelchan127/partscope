@@ -145,12 +145,58 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
       document.body.style.setProperty('--side-w', (document.getElementById('side').getBoundingClientRect().width + 40) + 'px');
     }));
     check(!blank, 'the 3D view is redrawn straight away when the side panel is resized (no flash)');
+    // ...and drawn once per screen frame, not two or three times, also while a view change is animating
+    // (the queued frame is dropped when the resize draws).
+    const perFrame = await page.evaluate(() => new Promise((res) => {
+      const r = window.__ocv.renderer, f0 = r.info.render.frame;
+      window.__ocv.setView('top');
+      let n = 0;
+      const step = () => {
+        document.body.style.setProperty('--side-w', (300 + n * 7) + 'px');
+        if (++n < 12) requestAnimationFrame(step); else requestAnimationFrame(() => requestAnimationFrame(() => res((r.info.render.frame - f0) / n)));
+      };
+      requestAnimationFrame(step);
+    }));
+    check(perFrame <= 1.2, `resizing draws once per frame (${perFrame.toFixed(2)} renders per frame)`);
+    await page.evaluate(() => window.__ocv.setView('iso')); await page.waitForTimeout(600);
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings')).sideWidth) === Math.round(w1), 'side panel width is remembered');
     await page.dblclick('#side-grip');
     check(Math.abs((await sideW()) - 280) < 1, 'double-clicking the edge resets the side panel width');
     await page.evaluate(() => window.__ocv.setView('iso'));
     await page.waitForTimeout(500);
     check(await page.evaluate(([x, y]) => !!window.__ocv.pick(x, y), [cx, cy]), 'picking works after free rotation');
+    // Moving the window to a screen with other display scaling redraws the 3D view at that sharpness.
+    const cdpDpr = await ctx.newCDPSession(page);
+    const sharp = async (dpr) => {
+      await cdpDpr.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: dpr, mobile: false });
+      await page.evaluate(() => window.dispatchEvent(new Event('resize'))); // browsers send this on a real screen change; the emulation does not
+      await page.waitForTimeout(400);
+      return page.evaluate(() => { const cv = document.getElementById('c'); return cv.width / cv.clientWidth; });
+    };
+    const s2 = await sharp(2), s1 = await sharp(1);
+    await cdpDpr.send('Emulation.clearDeviceMetricsOverride'); await page.waitForTimeout(300);
+    check(Math.abs(s2 - 2) < 0.02 && Math.abs(s1 - 1) < 0.02, `3D view follows display scaling changes (${s2.toFixed(2)}x at 200 %, ${s1.toFixed(2)}x at 100 %)`);
+    // Switching Persp/Ortho in the middle of a view change finishes it first: a Fit started in Ortho used to end
+    // with the perspective camera far away (model tiny).
+    await page.keyboard.press('p'); await page.waitForTimeout(300); // ortho
+    await page.evaluate(() => window.__ocv.setView('front')); await page.waitForTimeout(80);
+    await page.keyboard.press('p'); await page.waitForTimeout(600); // persp, mid-animation
+    const midDist = await page.evaluate(() => window.__ocv.camera.position.distanceTo(window.__ocv.controls.target));
+    await page.evaluate(() => window.__ocv.setView('front')); await page.waitForTimeout(600);
+    const fitDist = await page.evaluate(() => window.__ocv.camera.position.distanceTo(window.__ocv.controls.target));
+    check(Math.abs(midDist / fitDist - 1) < 0.12, `Ortho to Persp during a view change keeps the model in view (distance ${midDist.toFixed(0)} vs fit ${fitDist.toFixed(0)})`);
+    await page.evaluate(() => window.__ocv.setView('iso')); await page.waitForTimeout(600);
+    // Hiding one part only rebuilds the group (colour) it belongs to; the other groups keep their meshes.
+    const reuse = await page.evaluate(() => {
+      const o = window.__ocv, ids = () => o.batches.map((b) => b.geometry.uuid);
+      const before = ids(); if (before.length < 2) return null;
+      const p = o.batches[0].userData.parts[0];
+      o.setVisible([p], false); const mid = ids(); o.setVisible([p], true);
+      return { groups: before.length, kept: mid.filter((u) => before.includes(u)).length };
+    });
+    check(reuse && reuse.kept >= reuse.groups - 1, `hiding a part keeps the other colour groups (${reuse && reuse.kept} of ${reuse && reuse.groups} kept)`);
+    // Clicking empty space with nothing selected does no work.
+    check(await page.evaluate(() => { const o = window.__ocv; o.selectParts([], false); const el = document.getElementById('info'); el.dataset.mark = '1'; o.selectParts([], false); return el.dataset.mark === '1' && el.querySelector('dl') !== null; }), 'clearing an empty selection leaves the panel alone');
     await page.keyboard.press('m');
     await page.mouse.click(c.x + c.width * 0.42, c.y + c.height * 0.55);
     await page.mouse.click(c.x + c.width * 0.6, c.y + c.height * 0.45);

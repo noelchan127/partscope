@@ -145,15 +145,15 @@ function makeControls() {
 }
 
 // ---------------------------------------------------------------- render on demand
-let renderQueued = false;
+let renderQueued = 0; // requestAnimationFrame id of the queued frame, or 0
 let anim = null;
 function requestRender() {
   if (renderQueued) return;
-  renderQueued = true;
-  requestAnimationFrame(frame);
+  renderQueued = requestAnimationFrame(frame);
 }
 function frame(now) {
-  renderQueued = false;
+  if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = 0; } // drawn now: don't draw again this frame
+  applySize(); // a size change since the last frame: apply it now, so this frame is drawn only once
   if (anim) stepAnim(now);
   updateClipRange();
   headlight.position.copy(camera.position);
@@ -163,16 +163,24 @@ function frame(now) {
   updateMeasureLabels();
 }
 
-function resize() {
+let vpW = 0, vpH = 0; // viewport size the renderer is set to
+function applySize(force) {
   const w = viewport.clientWidth, h = viewport.clientHeight;
-  if (!w || !h) return;
-  renderer.setSize(w, h, false);
+  // Display scaling changes when the window moves to another screen (or with browser zoom): stay sharp.
+  const pr = Math.min(window.devicePixelRatio || 1, 2);
+  if (pr !== renderer.getPixelRatio()) { renderer.setPixelRatio(pr); force = true; }
+  if (!w || !h || (!force && w === vpW && h === vpH)) return false;
+  vpW = w; vpH = h;
+  renderer.setSize(w, h, false); // clears the canvas, even at the same size
   persp.aspect = w / h;
   persp.updateProjectionMatrix();
   setOrthoFrustum();
+  return true;
+}
+function resize(force) {
   // Resizing clears the canvas, so draw again now: waiting for the next frame shows one empty frame (a flash
   // while the side panel is dragged or the window resized).
-  if (controls) frame(performance.now()); else requestRender();
+  if (applySize(force === true)) { if (controls) frame(performance.now()); else requestRender(); }
 }
 function setOrthoFrustum() {
   const w = viewport.clientWidth || 1, h = viewport.clientHeight || 1;
@@ -181,7 +189,11 @@ function setOrthoFrustum() {
   ortho.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(viewport);
-
+// Moving the window to a screen with a different display scaling changes no element size, but fires these.
+window.addEventListener('resize', () => resize());
+(function watchPixelRatio() {
+  window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => { resize(); watchPixelRatio(); }, { once: true });
+})();
 // ---------------------------------------------------------------- model data
 // part = { id, name, pos, nrm, idx, edges, color, tris, visible, node, bbox }
 let parts = [];
@@ -291,7 +303,7 @@ function disposeObj(o) { if (o) { o.geometry.dispose(); o.parent && o.parent.rem
 
 let bvhTimer = 0;
 function rebuildBatches() {
-  batches.forEach(disposeObj); batches = [];
+  const old = batches; batches = [];
   const groups = new Map();
   for (const p of parts) {
     if (!p.visible) continue;
@@ -301,15 +313,25 @@ function rebuildBatches() {
   }
   // Drop materials no part uses any more (e.g. colours tried while choosing one).
   for (const [k, m] of matCache) if (k !== 'default' && !groups.has(k)) { m.dispose(); matCache.delete(k); }
+  const sameParts = (a, b) => a.length === b.length && a.every((p, i) => p === b[i]);
   for (const [k, list] of groups) {
-    const { geometry, triPart } = concatParts(list);
-    const mesh = new THREE.Mesh(geometry, shadedMaterial(k));
-    mesh.userData.triPart = triPart;
-    mesh.userData.shadedMat = mesh.material;
-    mesh.matrixAutoUpdate = false;
-    modelRoot.add(mesh);
+    // Hiding, showing or recolouring some parts leaves the other groups as they were: keep those meshes.
+    const i = old.findIndex((m) => m.userData.colorKey === k && sameParts(m.userData.parts, list));
+    let mesh;
+    if (i >= 0) { mesh = old[i]; old.splice(i, 1); mesh.material = mesh.userData.shadedMat = shadedMaterial(k); }
+    else {
+      const { geometry, triPart } = concatParts(list);
+      mesh = new THREE.Mesh(geometry, shadedMaterial(k));
+      mesh.userData.triPart = triPart;
+      mesh.userData.shadedMat = mesh.material;
+      mesh.userData.colorKey = k;
+      mesh.userData.parts = list;
+      mesh.matrixAutoUpdate = false;
+      modelRoot.add(mesh);
+    }
     batches.push(mesh);
   }
+  old.forEach(disposeObj);
   rebuildEdges();
   rebuildHighlight();
   updateDisplayMaterials();
@@ -466,6 +488,7 @@ function stepAnim(now) {
 function setView(name) { if (parts.length) fitTo(computeBounds(), viewDir(name)); }
 function setProjection(p) {
   if (p === settings.projection && controls) return;
+  if (anim) { anim.t0 = -Infinity; stepAnim(performance.now()); } // finish a running view change on this camera first
   const up = screenUp();
   const target = controls.target.clone();
   const dir = camera.position.clone().sub(target);
@@ -900,6 +923,7 @@ function setVisible(list, v) {
   refreshTree();
 }
 function selectParts(list, additive) {
+  if (!list.length && !selection.size) return; // clicking empty space with nothing selected
   if (!additive) selection.clear();
   const all = list.length && list.every((p) => selection.has(p.id));
   for (const p of list) { if (additive && all) selection.delete(p.id); else selection.add(p.id); }
@@ -914,8 +938,7 @@ function revealInTree(p) {
     return null;
   };
   const path = parentOf(n) || [];
-  for (const x of path) if (x.expand) x.expand();
-  refreshTree();
+  for (const x of path) if (x.expand) x.expand(); // new rows get their state when built
   const row = p.row || (n && n.row);
   if (row) row.scrollIntoView({ block: 'nearest' });
 }
@@ -1546,7 +1569,7 @@ async function captureImage(o) {
     edgeMat.color.copy(prev.edge); hiddenLineMat.color.copy(prev.hidden);
     ptsMat.size = prev.pts; hoverPt.visible = prev.hover;
     renderer.setPixelRatio(prev.pr);
-    resize();
+    resize(true);
     requestRender();
   }
   if (!blob) throw new Error('the image could not be created');
@@ -1722,7 +1745,11 @@ document.addEventListener('click', (e) => { $$('.menu[open]').forEach((m) => { i
 $$('[data-theme-opt]').forEach((b) => b.addEventListener('click', () => { settings.theme = b.dataset.themeOpt; saveSettings(); applyTheme(); }));
 $('#btn-theme').addEventListener('click', () => { settings.theme = effectiveTheme() === 'dark' ? 'light' : 'dark'; saveSettings(); applyTheme(); });
 const upSel = $('#set-up'); upSel.value = settings.up;
-upSel.addEventListener('change', () => { settings.up = upSel.value; saveSettings(); makeControls(); setView('iso'); });
+upSel.addEventListener('change', () => {
+  settings.up = upSel.value; saveSettings();
+  const su = screenUp(); makeControls(); camera.up.copy(su); controls.update(); // no jump before the turn
+  setView('iso');
+});
 const qSel = $('#set-quality'); qSel.value = settings.quality;
 qSel.addEventListener('change', async () => {
   settings.quality = qSel.value; saveSettings();
@@ -1866,4 +1893,4 @@ setStatus('Ready — open or drop a file');
 const warm = () => { getOcct().then(() => setStatus(parts.length ? $('#status-msg').textContent : 'Ready — STEP engine loaded')).catch(() => {}); };
 if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 2500 }); else setTimeout(warm, 1200);
 // Test hook (used by the automated tests only).
-window.__ocv = { get camera() { return camera; }, get controls() { return controls; }, runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts };
+window.__ocv = { get renderer() { return renderer; }, get camera() { return camera; }, get controls() { return controls; }, runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts, setVisible, get batches() { return batches; } };
