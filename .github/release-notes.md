@@ -27,3 +27,5 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Fixed: dragging sideways from the Top or Bottom view could make the model twitch back and forth.
 - Fixed: grabbing the model while it was still turning to a standard view could leave it tilted sideways.
 - Fixed: the side panel's resize edge could get in the way of its scroll bar. It is also easier to grab on touch screens and works with the arrow keys.
+
+### For the next release
