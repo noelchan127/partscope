@@ -2,7 +2,7 @@ Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD file
 
 **Opens:** STEP / STP, IGES / IGS, BREP, STL, OBJ, PLY and 3MF.
 
-**Features:** model tree with show / hide / isolate, part sizes, standard views, perspective and orthographic, five display styles, section view, point-to-point measuring, volume / mass / centre of mass, enclosed air volume, model and per-part colours, high-resolution screenshots (PNG, JPEG, WebP), full screen, light and dark mode, touch controls.
+**Features:** model tree with show / hide / isolate in a resizable side panel, part sizes, rotation without limits (Turntable or Free), standard views, perspective and orthographic, five display styles, section view, point-to-point measuring, volume / mass / centre of mass, enclosed air volume, model and per-part colours, high-resolution screenshots (PNG, JPEG, WebP), full screen, light and dark mode, touch controls.
 
 ### Downloads
 
@@ -17,11 +17,7 @@ Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD file
 
 The Windows app is not code-signed, so Windows may show "Windows protected your PC" the first time: choose **More info → Run anyway**.
 
-### Changes in v1.1.1
-- **New name: Partscope.** Offline CAD Viewer is now called Partscope. Nothing else changes: same features, and your settings are kept. On Windows, installing this version replaces the old "Offline CAD Viewer" app automatically. On Android it updates the existing app. The web version has moved to [noelchan127.github.io/partscope](https://noelchan127.github.io/partscope/); the old address forwards there.
-- Release workflow: more reliable web-version update on GitHub Pages.
-
-### For the next release
+### Changes in v1.1.2
 - Web version: updates reliably even if you had it open in the last few minutes before a new version came out (it could keep showing the previous version).
 - **Rotate without limits, in two styles.** Models now rotate over the top and underneath with no stop at the top or bottom view. Choose how in Settings → Rotation: **Turntable** (default) keeps the model upright and spins it about its up axis; **Free** tilts it any way you drag, like a trackball. Switching back to Turntable straightens the view, and any standard view (or the axis gizmo) turns the model upright again.
 - **Wider side panel.** Drag the right edge of the side panel to make it wider for long part names (double-click the edge to reset). The width is remembered. The model no longer flickers while the panel or window is resized.
