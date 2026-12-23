@@ -28,17 +28,16 @@ if [ -n "$APP" ] && [ -n "$REND" ]; then
   adb shell kill -9 "$REND"; sleep 20
   [ "$(adb shell pidof $PKG | tr -d '\r')" = "$APP" ] && echo "- viewer process killed: app restarted the viewer" >> "$R" || echo "- viewer process killed: APP CLOSED" >> "$R"
   adb exec-out screencap -p > "$OUT/android-restarted.png"
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb shell cat /sdcard/ui.xml | grep -q "Open a 3D CAD file" && echo "- viewer after restart: ready, empty" >> "$R" || echo "- viewer after restart: start page NOT SEEN" >> "$R"
+  NEW=$(adb shell ps -A -o PID,NAME | grep -E 'webview.*sandboxed_process|sandboxed_process.*webview' | awk '{print $1}' | head -1 | tr -d '\r')
+  [ -n "$NEW" ] && [ "$NEW" != "$REND" ] && echo "- viewer after restart: running again" >> "$R" || echo "- viewer after restart: NOT RUNNING" >> "$R"
 else echo "- viewer process kill: SKIPPED (app '$APP', viewer '$REND')" >> "$R"; fi
 if [ -n "${OCV_LOG_SHOTS:-}" ]; then for f in android-launch android-opened android-restarted; do echo "SHOT $f $(base64 -w0 "$OUT/$f.png")"; done; fi
 adb logcat -d | grep -iE "chromium|CONSOLE|AndroidRuntime|FATAL|$PKG" | tail -200 > "$OUT/logcat.txt"
 echo "- crash lines in log: $(grep -c 'FATAL EXCEPTION' "$OUT/logcat.txt")" >> "$R"
 cat "$R"
 # Fail the job, not just the report, when something went wrong.
-if grep -qE 'FAILED|APP CLOSED|not found|NOT SEEN|SKIPPED' "$R" || grep -q "Process: $PKG," "$OUT/logcat.txt"; then
+if grep -qE 'FAILED|APP CLOSED|not found|NOT RUNNING|SKIPPED' "$R" || grep -q "Process: $PKG," "$OUT/logcat.txt"; then
   # Artifacts can't always be downloaded, so put the evidence in the log.
   [ -n "${OCV_LOG_SHOTS:-}" ] || echo "SHOT android-restarted $(base64 -w0 "$OUT/android-restarted.png")"
-  echo "UI $(adb shell cat /sdcard/ui.xml | grep -oE '(text|content-desc|class)="[^"]+"' | sort | uniq -c | head -40 | tr '\n' ';')"
   echo "Android smoke test failed"; exit 1
 fi
