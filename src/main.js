@@ -19,6 +19,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { combinedProps, enclosedAir, airMesh } from './massprops.js';
+import { cutPart, insideCut, cutCorners, cutLines, CutFace } from './section.js';
 
 const APP_VERSION = __APP_VERSION__;
 const $ = (s) => document.querySelector(s);
@@ -72,7 +73,7 @@ const viewport = $('#viewport');
 const canvas = $('#c');
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
 } catch (e) {
   const card = document.querySelector('#empty .card');
   if (card) card.innerHTML = '<h2>3D graphics are not available</h2><p>This device or browser has WebGL turned off or unsupported, so models cannot be shown. Try updating the graphics driver or browser, or turning on hardware acceleration in the browser settings.</p>';
@@ -83,10 +84,19 @@ renderer.localClippingEnabled = true;
 renderer.setClearColor(0x000000, 0);
 
 const scene = new THREE.Scene();
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+let envTarget = null;
+function makeEnvironment() {
+  const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+  if (envTarget) envTarget.dispose();
+  envTarget = pmrem.fromScene(room, 0.04);
+  scene.environment = envTarget.texture;
+  room.dispose(); pmrem.dispose();
+}
+makeEnvironment();
 scene.environmentIntensity = 0.75;
-pmrem.dispose();
+// The graphics driver can restart, or a phone can drop the 3D view while the app is in the background. three.js
+// uploads the model again by itself, but not the generated lighting, and nothing would ask for a new frame.
+canvas.addEventListener('webglcontextrestored', () => { makeEnvironment(); requestRender(); });
 const headlight = new THREE.DirectionalLight(0xffffff, 1.4);
 scene.add(headlight, headlight.target);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 0.5));
@@ -188,6 +198,7 @@ function frame(now) {
   if (renderQueued) { cancelAnimationFrame(renderQueued); renderQueued = 0; } // drawn now: don't draw again this frame
   applySize(); // a size change since the last frame: apply it now, so this frame is drawn only once
   if (anim) stepAnim(now);
+  updateCut();
   updateClipRange();
   headlight.position.copy(camera.position);
   headlight.target.position.copy(controls.target);
@@ -246,7 +257,9 @@ let modelInfo = null;
 
 // ---------------------------------------------------------------- materials
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
-const capUniforms = { uCap: { value: 0 }, uCapColor: { value: new THREE.Color('#e0803a') } };
+const CUT_COLOR = '#be370b';
+// Inside walls are painted in the cut colour only when a cut part is not a closed solid (its cut can't be filled).
+const capUniforms = { uCap: { value: 0 }, uCapColor: { value: new THREE.Color().setStyle(CUT_COLOR, THREE.LinearSRGBColorSpace) } };
 const matCache = new Map();
 const DEFAULT_COLOR = '#b4bac2';
 function patchCap(mat) {
@@ -279,6 +292,11 @@ const highlightMat = new THREE.MeshBasicMaterial({ color: 0x2f81f7, transparent:
 
 // 3D preview of the space counted as air (see showAirPreview)
 const airMat = new THREE.MeshLambertMaterial({ color: 0x1e9bff, emissive: 0x0a3d66, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+// The cut face of the section view (see updateCut). These lie on the section plane, so they are not clipped by it.
+const cutMat = new THREE.MeshBasicMaterial({ color: CUT_COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const cutSelMat = new THREE.MeshBasicMaterial({ color: 0x2f81f7, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+const cutLineMat = new THREE.LineBasicMaterial({ color: 0x1d2127 });
+const cutFace = new CutFace(modelRoot, cutMat, 0.1), cutSelFace = new CutFace(modelRoot, cutSelMat, 1.1);
 function allModelMaterials() { return [...matCache.values(), hiddenLineMat, xrayMat, edgeMat, highlightMat, airMat]; }
 
 // The air preview shows X-ray temporarily without changing the saved display style.
@@ -291,13 +309,24 @@ function updateDisplayMaterials() {
   hiddenLineMat.color.set(bg);
   edgeMat.color.set(mode === 'shaded-edges' ? 0x1d2127 : fg);
   const accent = cssVar('--accent') || '#2f81f7';
-  highlightMat.color.set(accent);
+  highlightMat.color.set(accent); cutSelMat.color.set(accent);
+  if (mode === 'shaded') cutLineMat.color.set(CUT_COLOR); else cutLineMat.color.copy(edgeMat.color);
+  // X-ray: the cut face is see-through too. Edges only: just its outline.
+  const xray = mode === 'xray';
+  cutMat.opacity = xray ? 0.4 : 1; cutMat.depthWrite = !xray;
+  cutFace.setTransparent(xray);
+  cutFace.on = mode !== 'wire';
+  cutDirty = true;
   for (const b of batches) {
     b.visible = mode !== 'wire';
     b.material = mode === 'hidden' ? hiddenLineMat : mode === 'xray' ? xrayMat : b.userData.shadedMat;
   }
   if (edgeLines) edgeLines.visible = mode !== 'shaded';
 }
+
+// The current cut: plane axis, position used, position shown in the panel, and the cut outline per part.
+const cut = { ax: 2, at: 0, shown: 0, parts: new Map() };
+let cutDirty = false, cutLinesObj = null;
 
 // ---------------------------------------------------------------- batching
 function partColorKey(p) {
@@ -665,10 +694,13 @@ async function openFiles(fileList) {
   const rejected = Array.from(fileList).filter((f) => !FORMATS[ext(f.name)]);
   if (rejected.length && !files.length) { toast(`Unsupported file type: ${rejected.map((f) => f.name).join(', ')}`, true); return; }
   if (!files.length) return;
-  const sources = [];
-  for (const f of files) sources.push({ name: f.name, size: f.size, buffer: await f.arrayBuffer() });
-  await loadSources(sources);
-  if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
+  const sources = [], unreadable = [];
+  for (const f of files) {
+    try { sources.push({ name: f.name, size: f.size, buffer: await f.arrayBuffer() }); } catch (e) { unreadable.push(f.name); } // moved, deleted, a folder, or too big for memory
+  }
+  if (sources.length) await loadSources(sources);
+  if (unreadable.length) toast(`Could not read ${unreadable.join(', ')}. The file may have been moved or deleted, or be too large for this device.`, true);
+  else if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
 }
 
 async function loadSources(sources, opts = {}) {
@@ -715,6 +747,7 @@ async function loadSources(sources, opts = {}) {
       }
     }
   } catch (err) {
+    if (job !== currentJob) return; // another file was opened meanwhile: leave its progress box alone
     hideLoading();
     if (err.message !== 'cancelled') toast(err.message || String(err), true);
     return;
@@ -783,6 +816,7 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
   if (kind === 'obj') obj = new OBJLoader().parse(new TextDecoder().decode(src.buffer));
   else if (kind === 'ply') {
     const g = new PLYLoader().parse(src.buffer);
+    if (!g.index) throw new Error(`${src.name} is a point cloud (it has points but no surfaces), which cannot be shown.`);
     obj = new THREE.Mesh(g, new THREE.MeshStandardMaterial());
     obj.name = src.name.replace(/\.[^.]+$/, '');
   } else if (kind === '3mf') obj = new ThreeMFLoader().parse(src.buffer);
@@ -800,7 +834,11 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
       const posAttr = g.getAttribute('position');
       const pos = new Float32Array(posAttr.count * 3);
       for (let i = 0; i < posAttr.count; i++) { pos[3 * i] = posAttr.getX(i); pos[3 * i + 1] = posAttr.getY(i); pos[3 * i + 2] = posAttr.getZ(i); }
-      const idx = g.index ? new Uint32Array(g.index.array) : null;
+      let idx = g.index ? new Uint32Array(g.index.array) : null;
+      if (o.matrixWorld.determinant() < 0) { // a mirrored copy: turn its triangles the right way out again
+        if (!idx) idx = Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
+        for (let i = 0; i + 2 < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+      }
       let nrm = null;
       const na = g.getAttribute('normal');
       if (na && na.count === posAttr.count) { nrm = new Float32Array(na.count * 3); for (let i = 0; i < na.count; i++) { nrm[3 * i] = na.getX(i); nrm[3 * i + 1] = na.getY(i); nrm[3 * i + 2] = na.getZ(i); } }
@@ -845,8 +883,11 @@ function buildOcctTree(root, meshParts, fileName) {
 }
 
 function setModel(newParts, fileNodes, ms, tessMs, keepView) {
+  // Same files at another detail level: keep what was hidden, coloured and selected, and the section position.
+  const same = keepView && parts.length === newParts.length && parts.every((p, i) => p.name === newParts[i].name);
+  if (same) parts.forEach((p, i) => { newParts[i].visible = p.visible; newParts[i].userColor = p.userColor; });
+  else selection.clear();
   parts = newParts;
-  selection.clear();
   clearMeasurements();
   propsRequested = false; setAirPanel(false); $('#air-result').innerHTML = ''; airKey = null; airGrid = null; clearAirPreview();
   treeRoot = { name: 'root', children: fileNodes, parts: [] };
@@ -856,7 +897,7 @@ function setModel(newParts, fileNodes, ms, tessMs, keepView) {
   const tris = parts.reduce((s, p) => s + p.tris, 0);
   const isB = loadedFiles.some((f) => ['STEP', 'IGES', 'BREP'].includes(f.format));
   modelInfo = { tris, ms, tessMs, units: isB ? 'mm' : 'mm (assumed)' };
-  setSectionDefaults();
+  if (!same) setSectionDefaults();
   rebuildBatches();
   renderTree();
   document.body.classList.add('has-model');
@@ -1214,13 +1255,32 @@ function pick(clientX, clientY) {
   const targets = batches; // only visible parts are batched; meshes may be hidden in Edges-only mode but are still pickable
   if (!targets.length) return null;
   for (const b of targets) ensureBVH(b);
-  raycaster.firstHitOnly = !sectionOn;
-  const hits = raycaster.intersectObjects(targets, false);
-  for (const h of hits) {
-    if (sectionOn && clipPlane.distanceToPoint(h.point) < 0) continue;
-    const tp = h.object.userData.triPart;
-    h.part = parts[typeof tp === 'number' ? tp : tp[h.faceIndex]];
-    return h;
+  raycaster.firstHitOnly = true;
+  const { near, far } = raycaster;
+  let cutHit = null;
+  if (sectionOn) { // only look along the part of the ray on the visible side of the section plane
+    updateCut();
+    const d = clipPlane.distanceToPoint(raycaster.ray.origin), rate = clipPlane.normal.dot(raycaster.ray.direction);
+    if (d < 0 && rate <= 0) return null;
+    const t = rate ? -d / rate : Infinity; // distance to the section plane
+    if (d < 0) { raycaster.near = Math.max(near, t); cutHit = pickCut(t); } // looking at the cut face: nothing can be in front of it
+    else if (rate < 0) raycaster.far = Math.min(far, t);
+  }
+  const h = cutHit ? null : raycaster.intersectObjects(targets, false)[0];
+  raycaster.near = near; raycaster.far = far;
+  if (!h) return cutHit;
+  const tp = h.object.userData.triPart;
+  h.part = parts[typeof tp === 'number' ? tp : tp[h.faceIndex]];
+  return h;
+}
+// The part whose cut face is under the pointer, if any. t: distance along the ray to the section plane.
+function pickCut(t) {
+  const point = raycaster.ray.at(t, new THREE.Vector3());
+  const u = point.getComponent((cut.ax + 1) % 3), v = point.getComponent((cut.ax + 2) % 3);
+  for (const [part, k] of cut.parts) {
+    if (!insideCut(k, u, v)) continue;
+    point.setComponent(cut.ax, cut.shown); // the position the panel shows, without the hair's breadth added in applySection
+    return { point, distance: t, part, cut: true };
   }
   return null;
 }
@@ -1269,15 +1329,29 @@ overlayRoot.add(hoverPt);
 const labelsEl = $('#labels');
 
 function snapPoint(h, clientX, clientY, touch) {
-  const g = h.object.geometry, pa = g.getAttribute('position');
   const r = canvas.getBoundingClientRect();
   let best = null, bestD = touch ? 28 : 12;
-  for (const i of [h.face.a, h.face.b, h.face.c]) {
-    const v = new THREE.Vector3().fromBufferAttribute(pa, i);
-    const s = v.clone().project(camera);
+  const v = new THREE.Vector3(), s = new THREE.Vector3();
+  const consider = () => {
+    s.copy(v).project(camera);
     const sx = (s.x + 1) / 2 * r.width + r.left, sy = (1 - s.y) / 2 * r.height + r.top;
     const d = Math.hypot(sx - clientX, sy - clientY);
-    if (d < bestD) { bestD = d; best = v; }
+    if (d < bestD) { bestD = d; best = v.clone(); }
+  };
+  if (!h.cut) {
+    const pa = h.object.geometry.getAttribute('position');
+    for (const i of [h.face.a, h.face.b, h.face.c]) {
+      v.fromBufferAttribute(pa, i);
+      if (!sectionOn || clipPlane.distanceToPoint(v) >= 0) consider(); // not to a corner that is cut away
+    }
+  }
+  const k = sectionOn && cut.parts.get(h.part);
+  if (k) { // corners of the cut itself
+    const c = cutCorners(k);
+    for (let i = 0; i < c.length; i += 2) {
+      v.setComponent(cut.ax, cut.shown).setComponent((cut.ax + 1) % 3, c[i]).setComponent((cut.ax + 2) % 3, c[i + 1]);
+      consider();
+    }
   }
   return best ? { p: best, snapped: true } : { p: h.point.clone(), snapped: false };
 }
@@ -1383,14 +1457,44 @@ function applySection() {
   const mn = sceneBox.min.getComponent(ax), mx = sceneBox.max.getComponent(ax);
   const span = mx - mn;
   const c = mn - span * 0.001 + (span * 1.002) * section.t;
-  const n = new THREE.Vector3(); n.setComponent(ax, section.flip ? 1 : -1);
-  clipPlane.normal.copy(n);
-  clipPlane.constant = section.flip ? -c : c;
+  // Cut a hair's breadth into the side that stays. Flat faces lying exactly on the plane (common at the middle of a
+  // symmetrical model) are then clearly cut away; exactly on it, rounding decides pixel by pixel.
+  const far = Math.max(...sceneBox.min.toArray().map(Math.abs), ...sceneBox.max.toArray().map(Math.abs));
+  const at = Math.fround(c + (section.flip ? 1 : -1) * (sceneSphere.radius * 1e-5 + far * 5e-7));
+  clipPlane.normal.set(0, 0, 0).setComponent(ax, section.flip ? 1 : -1);
+  clipPlane.constant = section.flip ? -at : at;
   const planes = sectionOn ? [clipPlane] : null;
   for (const m of allModelMaterials()) m.clippingPlanes = planes;
-  capUniforms.uCap.value = sectionOn ? 1 : 0;
+  Object.assign(cut, { ax, at, shown: c });
+  cutDirty = true;
   $('#sec-val').textContent = parts.length ? `${section.axis.toUpperCase()} = ${fmtLen(c)}` : '';
   requestRender();
+}
+// The cut face: every visible part's outline where the plane goes through it, filled, with a line around each part.
+// Worked out just before drawing (or picking), so dragging the slider does it at most once per frame.
+function updateCut() {
+  if (!cutDirty) return;
+  cutDirty = false;
+  if (cutLinesObj) { disposeObj(cutLinesObj); cutLinesObj = null; }
+  cut.parts.clear();
+  let open = false;
+  if (sectionOn) {
+    for (const p of parts) {
+      if (!p.visible) continue;
+      const k = cutPart(p, cut.ax, cut.at);
+      if (k) { cut.parts.set(p, k); if (!k.filled) open = true; }
+    }
+  }
+  const list = [...cut.parts.values()];
+  cutFace.set(cutFace.on ? list : [], cut.ax, cut.at);
+  cutSelFace.set([...cut.parts].filter(([p]) => selection.has(p.id)).map(([, k]) => k), cut.ax, cut.at);
+  capUniforms.uCap.value = open ? 1 : 0;
+  if (list.length) { // in plain Shaded they have the cut's own colour: not seen as lines, but they close hairline joints between parts
+    cutLinesObj = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(cutLines(list, cut.ax, cut.at), 3)), cutLineMat);
+    cutLinesObj.matrixAutoUpdate = false; cutLinesObj.frustumCulled = false; cutLinesObj.renderOrder = 0.4;
+    cutLinesObj.raycast = () => {};
+    modelRoot.add(cutLinesObj);
+  }
 }
 function setSection(on) {
   sectionOn = on && parts.length > 0;
@@ -1539,21 +1643,24 @@ async function captureImage(o) {
   const bgMode = o.format === 'jpeg' && o.bg === 'transparent' ? 'theme' : o.bg;
   const bgColor = bgMode === 'white' ? '#ffffff' : cssVar('--vp-solid');
   // Save state
-  const prev = { bg: scene.background, pr: renderer.getPixelRatio(), edge: edgeMat.color.clone(), hidden: hiddenLineMat.color.clone(), pts: ptsMat.size, hover: hoverPt.visible, edgesVis: edgeLines ? edgeLines.visible : false };
+  const prev = { bg: scene.background, pr: renderer.getPixelRatio(), edge: edgeMat.color.clone(), hidden: hiddenLineMat.color.clone(), pts: ptsMat.size, hover: hoverPt.visible };
   scene.background = bgMode === 'transparent' ? null : new THREE.Color(bgColor);
   if (bgMode === 'white') { hiddenLineMat.color.set('#ffffff'); if (displayMode() !== 'shaded-edges') edgeMat.color.set('#1c2025'); }
   hoverPt.visible = false;
   ptsMat.size = prev.pts * k;
-  let fat = null;
-  if (edgeLines && edgeLines.visible && k > 1.01) {
-    const g = new LineSegmentsGeometry().setPositions(edgeLines.geometry.attributes.position.array);
-    const m = new LineMaterial({ color: edgeMat.color, linewidth: Math.max(1, k * 1.05), clippingPlanes: edgeMat.clippingPlanes });
+  updateCut();
+  const cutLineColor = cutLineMat.color.clone();
+  if (displayMode() !== 'shaded') cutLineMat.color.copy(edgeMat.color);
+  const thin = k > 1.01 ? [edgeLines, cutLinesObj].filter((l) => l && l.visible) : []; // drawn thicker, to suit the size
+  const fat = thin.map((l) => {
+    const m = new LineMaterial({ color: l.material.color, linewidth: Math.max(1, k * 1.05), clippingPlanes: l.material.clippingPlanes });
     m.resolution.set(W, H);
-    fat = new LineSegments2(g, m);
-    fat.frustumCulled = false;
-    edgeLines.visible = false;
-    modelRoot.add(fat);
-  }
+    const f = new LineSegments2(new LineSegmentsGeometry().setPositions(l.geometry.attributes.position.array), m);
+    f.frustumCulled = false; f.renderOrder = l.renderOrder;
+    l.visible = false;
+    modelRoot.add(f);
+    return f;
+  });
   let fatMeasure = null;
   const measureObjs = [];
   const prevOverlay = overlayRoot.visible;
@@ -1603,13 +1710,13 @@ async function captureImage(o) {
       blob = await new Promise((res) => c2.toBlob(res, mime, o.quality));
     }
   } finally {
-    if (fat) { modelRoot.remove(fat); fat.geometry.dispose(); fat.material.dispose(); }
+    for (const f of fat) { modelRoot.remove(f); f.geometry.dispose(); f.material.dispose(); }
+    for (const l of thin) l.visible = true;
     if (fatMeasure) { overlayRoot.remove(fatMeasure); fatMeasure.geometry.dispose(); fatMeasure.material.dispose(); }
     measureObjs.forEach((o) => { o.visible = true; });
     overlayRoot.visible = prevOverlay;
-    if (edgeLines) edgeLines.visible = prev.edgesVis;
     scene.background = prev.bg;
-    edgeMat.color.copy(prev.edge); hiddenLineMat.color.copy(prev.hidden);
+    edgeMat.color.copy(prev.edge); cutLineMat.color.copy(cutLineColor); hiddenLineMat.color.copy(prev.hidden);
     ptsMat.size = prev.pts; hoverPt.visible = prev.hover;
     renderer.setPixelRatio(prev.pr);
     capturing = false;
@@ -1945,4 +2052,4 @@ setStatus('Ready — open or drop a file');
 const warm = () => { getOcct().then(() => setStatus(parts.length ? $('#status-msg').textContent : 'Ready — STEP engine loaded')).catch(() => {}); };
 if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 2500 }); else setTimeout(warm, 1200);
 // Test hook (used by the automated tests only).
-window.__ocv = { get animating() { return !!anim; }, get renderer() { return renderer; }, get camera() { return camera; }, get controls() { return controls; }, runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts, setVisible, get batches() { return batches; } };
+window.__ocv = { get animating() { return !!anim; }, get renderer() { return renderer; }, get camera() { return camera; }, get controls() { return controls; }, runAir, get airPreview() { return airPreview; }, showAirPreview,  combinedProps: (l) => combinedProps(l || parts),pick, captureImage, get loadCount() { return loadCount; }, loadSources, get parts() { return parts; }, setView, setSection, setMeasuring, get selection() { return selection; }, selectParts, setVisible, get batches() { return batches; }, get cut() { updateCut(); return cut; }, snapPoint };

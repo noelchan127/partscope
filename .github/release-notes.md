@@ -29,3 +29,12 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Fixed: the side panel's resize edge could get in the way of its scroll bar. It is also easier to grab on touch screens and works with the arrow keys.
 
 ### For the next release
+- **Section view redone.** The cut is now a true flat face with a line around each part. Before, the inside walls behind the cut were coloured instead, which flickered or left grey patches where parts touch each other. The cut also shows in X-ray (see-through, also together with the 3D view of the air inside) and as an outline in Edges only.
+- **Measuring and selecting work on the cut face.** Points land on the cut and snap to its corners. Before, clicks went through the cut to a wall behind it, so distances measured on a section could be wrong.
+- Changing the STEP detail keeps hidden parts, part colours, the selection and the section position.
+- Android: if a very large model uses up the phone's memory, the viewer restarts with a message instead of the app closing.
+- Fixed: the model could turn dark, or the view stay empty, after the graphics driver restarted or a phone app came back from the background.
+- Fixed: mirrored copies in 3MF files were inside out (lit wrongly).
+- Fixed: a PLY point cloud was drawn as random triangles; it now says that point clouds can't be shown.
+- Fixed: nothing happened when a file could not be read (moved, deleted or too large); there is now a message.
+- Fixed: opening a second file while a damaged one was still loading could hide the progress box.

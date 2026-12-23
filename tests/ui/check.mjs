@@ -49,6 +49,24 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (
   check(sm.simplified > 0 && sm.quads <= 50 && mv(sm.pos) > 0, `air preview: big previews are simplified to the face limit (${sm.quads} faces after ${sm.simplified} halvings)`);
 }
 
+// ---- Section cut (Node, no browser)
+{
+  const { cutPart, insideCut, cutCorners } = await import(new URL('../../src/section.js', import.meta.url));
+  const { Box3, Vector3 } = await import('three');
+  const Q = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5];
+  const box = (x0, y0, z0, x1, y1, z1, idx = Q) => ({ pos: new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]), idx: new Uint32Array(idx), bbox: new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1)) });
+  const b = box(0, 0, 0, 10, 20, 30), areas = [0, 1, 2].map((ax) => cutPart(b, ax, 5).area);
+  check(areas.join() === '600,300,200', `section: cut area is exact along X, Y and Z (${areas.join(', ')})`);
+  const k = cutPart(b, 2, 5), inv = cutPart(box(0, 0, 0, 10, 20, 30, [...Q].reverse()), 2, 5);
+  check(insideCut(k, 5, 5) && !insideCut(k, 11, 5) && inv.filled && inv.area === 200 && insideCut(inv, 5, 5), 'section: inside / outside of the cut, also for an inside-out mesh');
+  check(cutCorners(k).length === 8, `section: a cut box has 4 corners to snap to, not the points on its flat sides (${cutCorners(k).length / 2})`);
+  check(cutPart(b, 2, 30) === null && cutPart(b, 2, 0).filled && cutPart(b, 2, -1) === null, 'section: a plane exactly on a flat face gives a clean result');
+  check(cutPart(box(0, 0, 0, 10, 20, 30, Q.slice(0, 30)), 2, 5).filled === false, 'section: a part with a missing face is not filled');
+  const g = { ...b, pos: new Float32Array(b.pos.length * 6), idx: null }; // separate triangles, one face 0.01 mm off
+  { const p = []; for (let i = 0; i < Q.length; i++) for (let a = 0; a < 3; a++) p.push(b.pos[Q[i] * 3 + a] + (i >= 30 && a === 1 ? 0.01 : 0)); g.pos = new Float32Array(p); }
+  check(cutPart(g, 2, 5).filled && Math.abs(cutPart(g, 2, 5).area - 200) < 0.2, 'section: hairline gaps between faces are bridged');
+}
+
 const browser = await chromium.launch({ executablePath: chromePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 async function openPage(ctxOpts) {
   const ctx = await browser.newContext(ctxOpts);
@@ -286,6 +304,76 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     await page.waitForFunction((k) => window.__ocv.loadCount > k && document.getElementById('loading').hidden, n, { timeout: 60000 });
     check((await page.evaluate(() => window.__ocv.parts.length)) === 1 && (await page.innerText('#toast')).includes('ocv-empty.stl'),
       'a bad file among several is skipped and reported');
+    // Section view of touching parts: the cut must be one solid colour wherever there is material and open where
+    // there is none (it used to show the walls behind it, flickering where two parts share a face).
+    await load(page, ENCLOSURE);
+    const secSet = (ax, t, flip) => page.evaluate(([ax, t, flip]) => { window.__ocv.setSection(true); document.querySelector(`[data-sec-axis=${ax}]`).click();
+      const s = document.getElementById('sec-slider'); s.value = t; s.dispatchEvent(new Event('input')); const f = document.getElementById('sec-flip'); f.checked = flip; f.dispatchEvent(new Event('change')); }, [ax, t, flip]);
+    // material of the enclosure fixture at y = 40: body with 3 mm walls, lid, block, cylinder
+    const solidAt = (x, z) => x > 0 && x < 120 && ((z > 50 && z < 55) || (z > 0 && z < 50 && (x < 3 || x > 117 || z < 3)) || (z > 3 && z < 13 && x > 50 && x < 70) || (z > 3 && z < 33 && Math.abs(x - 90) < 8));
+    const pts = []; for (let x = 0.75; x < 120; x += 1.5) for (let z = 0.75; z < 55; z += 1.5) if ([-0.6, 0.6].every((d) => solidAt(x + d, z) === solidAt(x, z) && solidAt(x, z + d) === solidAt(x, z))) pts.push([x, z, solidAt(x, z)]);
+    for (const flip of [false, true]) {
+      await secSet('y', 500, flip);
+      const bad = await page.evaluate(async ([pts, flip]) => {
+        const o = window.__ocv, sel = document.getElementById('display'); sel.value = 'shaded'; sel.dispatchEvent(new Event('change'));
+        const t = o.controls.target; o.camera.up.set(0, 0, 1); o.camera.position.set(t.x + 60, t.y + (flip ? -170 : 170), t.z + 70); o.controls.update();
+        const r = await o.captureImage({ scale: 2, format: 'png', quality: 1, bg: 'white', measures: false });
+        const im = await createImageBitmap(r.blob), cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+        const d = x.getImageData(0, 0, im.width, im.height).data; let n = 0;
+        for (const [px, pz, solid] of pts) {
+          const v = t.clone().set(px, 40, pz).project(o.camera), i = (Math.floor((1 - v.y) / 2 * im.height) * im.width + Math.floor((v.x + 1) / 2 * im.width)) * 4;
+          if ((d[i] === 190 && d[i + 1] === 55 && d[i + 2] === 11) !== solid) n++;
+        }
+        sel.value = 'shaded-edges'; sel.dispatchEvent(new Event('change'));
+        return n;
+      }, [pts, flip]);
+      check(bad === 0, `section: the cut face is solid where there is material and open elsewhere${flip ? ' (flipped)' : ''} (${bad} of ${pts.length} spots wrong)`);
+    }
+    // Clicking and measuring land on the cut face (they used to go through it to a wall behind).
+    await secSet('y', 500, false);
+    const cutPick = await page.evaluate(() => { const o = window.__ocv, t = o.controls.target; o.camera.up.set(0, 0, 1); o.camera.position.set(t.x + 40, t.y + 190, t.z + 60); o.controls.update(); o.camera.updateMatrixWorld();
+      const r = document.getElementById('c').getBoundingClientRect(), at = (x, z) => { const v = t.clone().set(x, 40, z).project(o.camera); return [(v.x + 1) / 2 * r.width + r.left, (1 - v.y) / 2 * r.height + r.top]; };
+      const hit = (x, z) => { const h = o.pick(...at(x, z)); return h && { part: o.parts.indexOf(h.part), p: h.point.toArray() }; };
+      const h = o.pick(...at(60.5, 12)), s = o.snapPoint(h, ...at(69.7, 12.7));
+      return { lid: hit(60, 52.5), block: hit(60, 8), cyl: hit(90, 20), snap: s.p.toArray(), snapped: s.snapped }; });
+    const near = (p, x, z) => p && Math.hypot(p[0] - x, p[1] - 40, p[2] - z) < 0.02;
+    check(cutPick.lid.part === 1 && near(cutPick.lid.p, 60, 52.5) && cutPick.block.part === 2 && near(cutPick.block.p, 60, 8) && cutPick.cyl.part === 3 && near(cutPick.cyl.p, 90, 20), `section: clicking the cut face picks the part that is cut, at the cut (${JSON.stringify(cutPick.block)})`);
+    check(cutPick.snapped && near(cutPick.snap, 70, 13), `section: measuring snaps to corners of the cut (${cutPick.snap.map((x) => x.toFixed(2))})`);
+    // Changing the STEP detail reads the file again: what was hidden, coloured and the section position must stay.
+    await secSet('y', 300, false);
+    await page.evaluate(() => { const o = window.__ocv; o.selectParts([o.parts[0]], false); document.querySelector('#swatches [data-color="#d64545"]').click(); o.setVisible([o.parts[1]], false); });
+    const setDetail = async (v) => { const n = await page.evaluate(() => window.__ocv.loadCount); await page.evaluate((v) => { const q = document.getElementById('set-quality'); q.value = v; q.dispatchEvent(new Event('change')); }, v);
+      await page.waitForFunction((k) => window.__ocv.loadCount > k && document.getElementById('loading').hidden, n, { timeout: 60000 }); };
+    await setDetail('coarse');
+    const kept = await page.evaluate(() => [window.__ocv.parts.map((p) => p.visible).join(), window.__ocv.parts[0].userColor, document.getElementById('sec-slider').value].join(' '));
+    await setDetail('normal');
+    check(kept === 'true,false,true,true #d64545 300', `changing the STEP detail keeps hidden parts, colours and the section position (${kept})`);
+    await page.evaluate(() => { window.__ocv.setSection(false); window.__ocv.selectParts([], false); });
+    // The graphics driver restarting must not leave the view unlit or blank.
+    const bright = () => page.evaluate(async () => { const r = await window.__ocv.captureImage({ scale: 1, format: 'png', bg: 'transparent', measures: false }), im = await createImageBitmap(r.blob), cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+      const d = x.getImageData(0, 0, im.width, im.height).data; let s = 0, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250) { s += d[i]; n++; } return s / n; });
+    const lit0 = await bright();
+    await page.evaluate(async () => { const e = window.__ocv.renderer.getContext().getExtension('WEBGL_lose_context'); e.loseContext(); await new Promise((r) => setTimeout(r, 300)); e.restoreContext(); await new Promise((r) => setTimeout(r, 600)); });
+    const lit1 = await bright();
+    check(Math.abs(lit0 - lit1) < 1, `the model looks the same after a graphics restart (brightness ${lit0.toFixed(1)} -> ${lit1.toFixed(1)})`);
+    // Files that can't be shown say so: a point cloud, and a file that can't be read.
+    const tmp = (n, t) => { const p = path.join(os.tmpdir(), n); fs.writeFileSync(p, t); return p; };
+    const toastText = async () => { await page.waitForFunction(() => document.getElementById('toast').className.includes('show'), null, { timeout: 15000 }); const t = await page.innerText('#toast'); await page.evaluate(() => { document.getElementById('toast').className = ''; }); return t; };
+    await page.evaluate(() => { document.getElementById('toast').className = ''; });
+    await page.setInputFiles('#file', tmp('ocv-points.ply', 'ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 0\n'));
+    check((await toastText()).includes('point cloud'), 'a PLY point cloud is refused with a reason (it used to be drawn as random triangles)');
+    await page.evaluate(() => { const f = new File(['x'], 'gone.stl'); f.arrayBuffer = () => Promise.reject(new Error('NotFoundError')); const e = new Event('drop', { cancelable: true }); e.dataTransfer = { files: [f] }; window.dispatchEvent(e); });
+    check((await toastText()).includes('Could not read gone.stl'), 'a file that cannot be read is reported (it used to do nothing)');
+    const hidden = await page.evaluate(async (good) => { // times the progress box disappears before the good file is open
+      const bytes = (t) => new TextEncoder().encode(t).buffer, L = document.getElementById('loading'), n = window.__ocv.loadCount; let early = 0;
+      const mo = new MutationObserver(() => { if (L.hidden && window.__ocv.loadCount === n) early++; }); mo.observe(L, { attributes: true, attributeFilter: ['hidden'] });
+      const a = window.__ocv.loadSources([{ name: 'bad.stp', size: 3, buffer: bytes('bad') }]);
+      const b = window.__ocv.loadSources([{ name: 'good.stp', size: 3, buffer: bytes(good) }]);
+      await Promise.all([a, b]); mo.disconnect(); return window.__ocv.loadCount === n + 1 ? early : -1; }, fs.readFileSync(ENCLOSURE, 'latin1'));
+    check(hidden === 0, `a damaged file still loading does not hide the progress of the file opened after it (${hidden})`);
+    // Mirrored copies used to be inside out: lit from the wrong side, and all orange in a section view.
+    await load(page, new URL('./fixtures/mirrored.3mf', import.meta.url).pathname);
+    check(await page.evaluate(() => { const o = window.__ocv; o.combinedProps(); return o.parts.length === 2 && o.parts.every((p) => Math.abs(p.mp.vol - 1000) < 0.01); }), 'a mirrored 3MF copy is not turned inside out');
     // Volume, mass and enclosed air on a test enclosure with known answers (exact values from Open CASCADE):
     // body 120x80x50 with 3 mm walls + 5 mm lid, a 20x20x10 block and a D16x30 cylinder inside.
     await load(page, ENCLOSURE);

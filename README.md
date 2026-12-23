@@ -35,7 +35,7 @@ STEP, IGES and BREP files are read with [Open CASCADE Technology](https://dev.op
 - Model tree: show, hide, isolate and select parts; size and centre of any selection; the side panel can be widened for long part names
 - Rotation without limits (over the top and underneath) in two styles: Turntable, which keeps the model upright, or Free, which tilts it any way; standard views, clickable axis gizmo, perspective and orthographic
 - Display styles: shaded with edges, shaded, hidden line, X-ray, edges only (real CAD face edges for STEP)
-- Section view along X, Y or Z
+- Section view along X, Y or Z, with a solid cut face, an outline around each part, and measuring on the cut
 - Point-to-point measuring with vertex snapping and ΔX / ΔY / ΔZ
 - Volume, surface area, mass (pick a material or enter a density) and centre of mass for the selected parts or the whole model, with a warning when a part is not a closed solid
 - Air inside: the free volume enclosed by the selected parts (an enclosure and everything inside it), with an option to treat small openings such as cable entries as closed, and a 3D view of the space that was counted
