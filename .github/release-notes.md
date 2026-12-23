@@ -30,3 +30,5 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Fixed: in Ortho, zoomed in on a small part, clicks could miss what is on screen and pick something behind it.
 - Fixed: cancelling a STEP detail change left the setting on the new detail while the model still had the old one. Changing it twice quickly no longer waits for the first one.
 - Fixed: opening a file while the air inside was being calculated could hide the progress box.
+
+### For the next release
