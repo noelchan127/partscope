@@ -15,8 +15,9 @@ import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.HapticFeedbackConstants;
@@ -53,6 +54,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -70,12 +72,17 @@ public class MainActivity extends ComponentActivity {
     private volatile byte[] pendingSave;
     private volatile boolean fullscreen = false;
     private int openSeq = 0;
+    // Kept while the screen is rebuilt after the viewer's process ended (see onRenderProcessGone).
+    private static String restartNotice;
+    private static int quickFailures = 0;
+    private long startedAt;
     private final Map<String, Uri> openedFiles = new ConcurrentHashMap<>();
     private final List<JSONObject> openQueue = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        startedAt = SystemClock.elapsedRealtime();
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
 
         // Edge-to-edge (required when targeting Android 15+): the page sits inside the system bars,
@@ -150,8 +157,18 @@ public class MainActivity extends ComponentActivity {
                 root.removeView(web);
                 web.destroy();
                 web = null;
+                if (isFinishing() || isDestroyed()) return true;
+                // Three times in a row within seconds of starting: it can't run on this phone now, so stop trying.
+                quickFailures = SystemClock.elapsedRealtime() - startedAt < 10000 ? quickFailures + 1 : 0;
+                if (quickFailures >= 3) {
+                    quickFailures = 0;
+                    Toast.makeText(MainActivity.this, "The viewer keeps stopping. Try updating Android System WebView.", Toast.LENGTH_LONG).show();
+                    finish();
+                    return true;
+                }
+                restartNotice = detail.didCrash() ? "The viewer stopped unexpectedly and was restarted"
+                        : "Android stopped the viewer to free memory, so it was restarted";
                 setIntent(new Intent(Intent.ACTION_MAIN));
-                Toast.makeText(MainActivity.this, "The viewer ran out of memory and was restarted", Toast.LENGTH_LONG).show();
                 recreate();
                 return true;
             }
@@ -181,6 +198,16 @@ public class MainActivity extends ComponentActivity {
         web.loadUrl(START_URL);
     }
 
+    // Shown once the app is on screen: the viewer's process often ends while another app is in front.
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (restartNotice != null && web != null) {
+            Toast.makeText(this, restartNotice, Toast.LENGTH_LONG).show();
+            restartNotice = null;
+        }
+    }
+
     // ------------------------------------------------------------------ files from other apps
     @Override
     protected void onNewIntent(Intent intent) {
@@ -202,6 +229,10 @@ public class MainActivity extends ComponentActivity {
             ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if (list != null) uris.addAll(list);
         }
+        return queueFiles(uris);
+    }
+
+    private boolean queueFiles(List<Uri> uris) {
         if (uris.isEmpty()) return false;
         synchronized (openQueue) {
             for (Uri u : uris) {
@@ -244,7 +275,6 @@ public class MainActivity extends ComponentActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_OPEN) {
-            if (fileCallback == null) return;
             Uri[] result = null;
             if (resultCode == RESULT_OK && data != null) {
                 ClipData clip = data.getClipData();
@@ -255,8 +285,13 @@ public class MainActivity extends ComponentActivity {
                     result = new Uri[]{data.getData()};
                 }
             }
-            fileCallback.onReceiveValue(result);
-            fileCallback = null;
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(result);
+                fileCallback = null;
+            } else if (result != null && queueFiles(Arrays.asList(result)) && web != null) {
+                // The viewer was restarted while the file list was open: hand the chosen files to the new one.
+                web.evaluateJavascript("window.__ocvHostEvent && window.__ocvHostEvent('open')", null);
+            }
         } else if (requestCode == REQ_SAVE) {
             byte[] bytes = pendingSave;
             pendingSave = null;
