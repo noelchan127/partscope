@@ -191,9 +191,10 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     // A narrower window squeezes the panel without forgetting the chosen width.
     await page.evaluate(() => { const g = document.getElementById('side-grip'); g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })); for (let i = 0; i < 5; i++) g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })); });
     const wide = await sideW();
-    await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(250);
+    const sideIs = (px) => page.waitForFunction((v) => document.getElementById('side').getBoundingClientRect().width === v, px, { timeout: 10000 }).catch(() => {}); // CI can take a while to resize
+    await page.setViewportSize({ width: 900, height: 900 }); await sideIs(900 - 360);
     const squeezed = await sideW();
-    await page.setViewportSize({ width: 1400, height: 900 }); await page.waitForTimeout(250);
+    await page.setViewportSize({ width: 1400, height: 900 }); await sideIs(wide);
     const back = await sideW();
     check(wide === 280 + 6 * 64 && squeezed === 900 - 360 && back === wide, `a narrow window squeezes the panel and the width comes back (${wide} -> ${squeezed} -> ${back})`);
     await page.dblclick('#side-grip');
