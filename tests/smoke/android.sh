@@ -20,7 +20,16 @@ echo "- media id for $NAME: ${ID:-not found}" >> "$R"
 adb shell am start -W -a android.intent.action.VIEW -d "content://media/external/file/$ID" -t application/octet-stream --grant-read-uri-permission -n $PKG/.MainActivity >/dev/null
 sleep 40
 adb exec-out screencap -p > "$OUT/android-opened.png"
-if [ -n "${OCV_LOG_SHOTS:-}" ]; then for f in android-launch android-opened; do echo "SHOT $f $(base64 -w0 "$OUT/$f.png")"; done; fi
+# The page's process is ended by Android when memory runs out: the app must restart the viewer, not close.
+adb root >/dev/null 2>&1; sleep 5; adb wait-for-device
+APP=$(adb shell pidof $PKG | tr -d '\r')
+REND=$(adb shell ps -A -o PID,NAME | grep -E 'webview.*sandboxed_process|sandboxed_process.*webview' | awk '{print $1}' | head -1 | tr -d '\r')
+if [ -n "$APP" ] && [ -n "$REND" ]; then
+  adb shell kill -9 "$REND"; sleep 20
+  [ "$(adb shell pidof $PKG | tr -d '\r')" = "$APP" ] && echo "- viewer process killed: app restarted the viewer" >> "$R" || echo "- viewer process killed: APP CLOSED" >> "$R"
+  adb exec-out screencap -p > "$OUT/android-restarted.png"
+else echo "- viewer process kill: SKIPPED (app '$APP', viewer '$REND')" >> "$R"; fi
+if [ -n "${OCV_LOG_SHOTS:-}" ]; then for f in android-launch android-opened android-restarted; do echo "SHOT $f $(base64 -w0 "$OUT/$f.png")"; done; fi
 adb logcat -d | grep -iE "chromium|CONSOLE|AndroidRuntime|FATAL|$PKG" | tail -200 > "$OUT/logcat.txt"
 echo "- crash lines in log: $(grep -c 'FATAL EXCEPTION' "$OUT/logcat.txt")" >> "$R"
 cat "$R"

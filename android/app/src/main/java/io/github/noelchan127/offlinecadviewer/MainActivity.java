@@ -16,12 +16,14 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.HapticFeedbackConstants;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -32,6 +34,7 @@ import android.widget.Toast;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.RequiresApi;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -93,6 +96,7 @@ public class MainActivity extends ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (web == null) return; // restarting
                 web.evaluateJavascript("window.__ocvBack ? window.__ocvBack() : ''", value -> {
                     if (!"\"1\"".equals(value)) {
                         setEnabled(false);
@@ -136,6 +140,21 @@ public class MainActivity extends ComponentActivity {
                 if ("https".equals(u.getScheme())) openExternal(u); // e.g. the project link in About
                 return true;
             }
+
+            // The page runs in its own process, which Android ends when memory runs out (e.g. a huge model).
+            // Without this the whole app closes. Start again with an empty viewer, not with the same file.
+            @RequiresApi(Build.VERSION_CODES.O)
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != web) return true;
+                root.removeView(web);
+                web.destroy();
+                web = null;
+                setIntent(new Intent(Intent.ACTION_MAIN));
+                Toast.makeText(MainActivity.this, "The viewer ran out of memory and was restarted", Toast.LENGTH_LONG).show();
+                recreate();
+                return true;
+            }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -167,7 +186,7 @@ public class MainActivity extends ComponentActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (handleIntent(intent)) web.evaluateJavascript("window.__ocvHostEvent && window.__ocvHostEvent('open')", null);
+        if (handleIntent(intent) && web != null) web.evaluateJavascript("window.__ocvHostEvent && window.__ocvHostEvent('open')", null);
     }
 
     private boolean handleIntent(Intent intent) {
