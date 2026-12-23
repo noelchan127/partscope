@@ -36,4 +36,9 @@ adb logcat -d | grep -iE "chromium|CONSOLE|AndroidRuntime|FATAL|$PKG" | tail -20
 echo "- crash lines in log: $(grep -c 'FATAL EXCEPTION' "$OUT/logcat.txt")" >> "$R"
 cat "$R"
 # Fail the job, not just the report, when something went wrong.
-if grep -qE 'FAILED|APP CLOSED|not found|NOT SEEN|SKIPPED' "$R" || grep -q "Process: $PKG," "$OUT/logcat.txt"; then echo "Android smoke test failed"; exit 1; fi
+if grep -qE 'FAILED|APP CLOSED|not found|NOT SEEN|SKIPPED' "$R" || grep -q "Process: $PKG," "$OUT/logcat.txt"; then
+  # Artifacts can't always be downloaded, so put the evidence in the log.
+  [ -n "${OCV_LOG_SHOTS:-}" ] || echo "SHOT android-restarted $(base64 -w0 "$OUT/android-restarted.png")"
+  echo "UI $(adb shell cat /sdcard/ui.xml | grep -oE '(text|content-desc|class)="[^"]+"' | sort | uniq -c | head -40 | tr '\n' ';')"
+  echo "Android smoke test failed"; exit 1
+fi
