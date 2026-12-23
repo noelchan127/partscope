@@ -706,6 +706,8 @@ async function openFiles(fileList) {
   else if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
 }
 
+// Nothing was opened (cancelled or failed), so the model shown, and the STEP detail it was made with, stay.
+function keepDetail() { if (modelQuality) settings.quality = $('#set-quality').value = modelQuality; }
 // Returns true when a model was opened, false when not, null when another file was opened meanwhile.
 async function loadSources(sources, opts = {}) {
   const busy = startBusy(`Opening ${sources[0].name}`);
@@ -756,6 +758,7 @@ async function loadSources(sources, opts = {}) {
     if (!busy.current()) return null;
     busy.done();
     if (err.message !== 'cancelled') toast(err.message || String(err), true);
+    keepDetail();
     return false;
   }
   busy.show('Building scene…');
@@ -766,6 +769,7 @@ async function loadSources(sources, opts = {}) {
     if (failed.length === 1) toast(failed[0].msg, true);
     else if (failed.length) toast(`None of the ${failed.length} files could be opened. ${failed[0].msg}`, true);
     else toast('No 3D geometry was found in this file.', true);
+    keepDetail();
     return false;
   }
   modelQuality = keepBuffers ? settings.quality : null;
@@ -827,10 +831,15 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
   if (kind === 'obj') obj = new OBJLoader().parse(new TextDecoder().decode(src.buffer));
   else if (kind === 'ply') {
     const g = new PLYLoader().parse(src.buffer);
-    // (No index alone doesn't mean no surfaces: the loader also drops it for files with a colour per face.)
-    const head = new TextDecoder().decode(new Uint8Array(src.buffer, 0, Math.min(65536, src.buffer.byteLength))).split('end_header')[0];
-    if (!g.index && !/^\s*element\s+(face|tristrips)\s+0*[1-9]/m.test(head)) {
-      throw new Error(/^\s*element\s+vertex\s+0*[1-9]/m.test(head) ? `${src.name} is a point cloud (it has points but no surfaces), which cannot be shown.` : `No 3D geometry was found in ${src.name}.`);
+    if (!g.index) { // no triangles, or the loader dropped the index because the file has a colour or texture position per face
+      const head = new TextDecoder().decode(new Uint8Array(src.buffer, 0, Math.min(65536, src.buffer.byteLength))).split('end_header')[0];
+      const some = (what) => new RegExp(`^\\s*element\\s+${what}\\s+0*[1-9]`, 'm').test(head), n = g.getAttribute('position').count;
+      const perFace = /\b(red|diffuse_red|r|diffuse_r|texcoord)\b/.test((/^\s*element\s+face\b([^]*?)(?=^\s*element\b|$(?![^]))/m.exec(head) || [])[1] || '');
+      if (!some('face') || !perFace || !['color', 'uv'].some((k) => g.getAttribute(k) && g.getAttribute(k).count === n)) {
+        throw new Error(!some('vertex') ? `No 3D geometry was found in ${src.name}.`
+          : some('face') ? `${src.name} has no faces with 3 or 4 sides, the only kinds that can be shown from a PLY file.`
+          : `${src.name} is a point cloud (it has points but no surfaces), which cannot be shown.`);
+      }
     }
     obj = new THREE.Mesh(g, new THREE.MeshStandardMaterial());
     obj.name = src.name.replace(/\.[^.]+$/, '');
@@ -1944,9 +1953,8 @@ const qSel = $('#set-quality'); qSel.value = settings.quality;
 qSel.addEventListener('change', async () => {
   settings.quality = qSel.value;
   if (modelQuality && loadedFiles.every((f) => f.buffer)) {
-    const ok = await loadSources(loadedFiles.map((f) => ({ name: f.name, size: f.size, buffer: f.buffer.slice(0) })), { keepView: true });
-    if (ok === null) return; // changed again, or another file opened: that one decides
-    if (!ok) { settings.quality = qSel.value = modelQuality; } // cancelled or failed: the model shown is still the old one
+    const opened = await loadSources(loadedFiles.map((f) => ({ name: f.name, size: f.size, buffer: f.buffer.slice(0) })), { keepView: true });
+    if (opened === null) return; // changed again, or another file opened: that one decides
   }
   saveSettings();
 });

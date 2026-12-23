@@ -35,7 +35,7 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Android: if a very large model uses up the phone's memory, the viewer restarts with a message instead of the app closing, and files chosen meanwhile still open.
 - Fixed: the model could turn dark, or the view stay empty, after the graphics driver restarted or a phone app came back from the background.
 - Fixed: mirrored copies in 3MF files were inside out (lit wrongly).
-- Fixed: a PLY point cloud was drawn as random triangles; it now says that point clouds can't be shown.
+- Fixed: PLY files without any faces that can be shown (point clouds, or only faces with 5 or more sides) were drawn as random triangles; there is now a message.
 - Fixed: nothing happened when a file could not be read (moved, deleted or too large); there is now a message.
 - Fixed: opening a second file while a damaged one was still loading could hide the progress box.
 - Fixed: in Ortho, zoomed in on a small part, clicks could miss what is on screen and pick something behind it.

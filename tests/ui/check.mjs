@@ -368,6 +368,9 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
       const t0 = performance.now(); while (!document.getElementById('loading').hidden && performance.now() - t0 < 15000) { document.getElementById('btn-cancel').click(); await new Promise((r) => setTimeout(r, 5)); }
       return [q.value, JSON.parse(localStorage.getItem('ocv-settings')).quality].join(); });
     check(cancelled === 'normal,normal', `cancelling a STEP detail change puts the setting back (${cancelled})`);
+    const badDrop = await page.evaluate(async () => { const q = document.getElementById('set-quality'); q.value = 'fine'; q.dispatchEvent(new Event('change')); await new Promise((r) => setTimeout(r, 15));
+      await window.__ocv.loadSources([{ name: 'bad.stp', size: 3, buffer: new TextEncoder().encode('bad').buffer }]); document.getElementById('toast').className = ''; return q.value; });
+    check(badDrop === 'normal', `a damaged file opened during a STEP detail change puts the setting back (${badDrop})`);
     const rapid = await page.evaluate(async () => { const q = document.getElementById('set-quality'), n = window.__ocv.loadCount, tris = () => window.__ocv.parts.reduce((a, p) => a + p.tris, 0), was = tris(); const set = (v) => { q.value = v; q.dispatchEvent(new Event('change')); };
       set('fine'); await new Promise((r) => setTimeout(r, 30)); set('coarse'); const t0 = performance.now(); while (performance.now() - t0 < 30000 && !(window.__ocv.loadCount > n && document.getElementById('loading').hidden)) await new Promise((r) => setTimeout(r, 20));
       const out = [window.__ocv.loadCount - n, tris() < was, q.value, JSON.parse(localStorage.getItem('ocv-settings')).quality].join(); return out; });
@@ -390,6 +393,11 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     check((await toastText()).includes('point cloud'), 'a PLY point cloud is refused with a reason (it used to be drawn as random triangles)');
     await load(page, tmp('ocv-facecolour.ply', 'ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 4\nproperty list uchar int vertex_indices\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n0 0 0\n10 0 0\n0 10 0\n0 0 10\n3 0 2 1 255 0 0\n3 0 1 3 0 255 0\n3 1 2 3 0 0 255\n3 2 0 3 9 9 9\n'));
     check(await page.evaluate(() => window.__ocv.parts.length === 1 && window.__ocv.parts[0].tris === 4), 'a PLY with a colour per face opens (it is not a point cloud)');
+    for (const [what, faces] of [['2 corners', '2 0 1'], ['5 corners', '5 0 1 2 3 4']]) {
+      await page.evaluate(() => { document.getElementById('toast').className = ''; });
+      await page.setInputFiles('#file', tmp('ocv-odd.ply', `ply\nformat ascii 1.0\nelement vertex 6\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 1 1 1\n9 0 0 1 1 1\n9 9 0 1 1 1\n5 12 0 1 1 1\n0 9 0 1 1 1\n0 0 9 1 1 1\n${faces}\n`));
+      check((await toastText()).includes('3 or 4 sides'), `a PLY with only faces of ${what} is refused, not drawn as random triangles`);
+    }
     // Opening a file while the air calculation runs: the calculation stops and the new file's progress box stays.
     await load(page, ENCLOSURE);
     const overAir = await page.evaluate(async (good) => { const L = document.getElementById('loading'), n = window.__ocv.loadCount; let early = 0; const mo = new MutationObserver(() => { if (L.hidden && window.__ocv.loadCount === n) early++; }); mo.observe(L, { attributes: true, attributeFilter: ['hidden'] });
