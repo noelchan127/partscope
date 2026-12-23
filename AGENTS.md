@@ -43,9 +43,6 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 - Check the run succeeded and the release has all editions, then tell the owner.
 - After a release, `.github/release-notes.md` keeps the general description and download table; add a short "Changes" list there for the next version (heading `### For the next release`, renamed to `### Changes in v<version>` when releasing).
 
-## To do with the next release
-- Retake `docs/screenshots/desktop-dark-section.png` (io1-tu-203.stp, section X, 1440 × 860 at 125 %): it shows the old section view.
-
 ## Gotchas
 - Old name kept on purpose in identifiers users never see: Android `applicationId` / Java package `io.github.noelchan127.offlinecadviewer`, Tauri `identifier` (Windows app data folder, so settings survive), `localStorage` key `ocv-settings` (same origin as the old web address, so settings survive), `window.OcvAndroid`, `window.__ocv`, `OCV_*` test variables. Don't rename them. `desktop/installer-hooks.nsh` removes an installed "Offline CAD Viewer" before installing; the Windows smoke test installs v1.1.0 first to check this.
 - Web service worker (`web/sw.js`): installs with `cache: 'reload'` (Pages lets browsers keep pages 10 minutes, which once made a new version store the old page) and answers only from its own cache (the origin is shared with other apps and with the old `ocv-` caches). `tests/ui/web-update.mjs` covers both.
