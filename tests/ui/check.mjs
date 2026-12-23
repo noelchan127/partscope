@@ -62,9 +62,10 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (
   check(cutCorners(k).length === 8, `section: a cut box has 4 corners to snap to, not the points on its flat sides (${cutCorners(k).length / 2})`);
   check(cutPart(b, 2, 30) === null && cutPart(b, 2, 0).filled && cutPart(b, 2, -1) === null, 'section: a plane exactly on a flat face gives a clean result');
   check(cutPart(box(0, 0, 0, 10, 20, 30, Q.slice(0, 30)), 2, 5).filled === false, 'section: a part with a missing face is not filled');
-  const g = { ...b, pos: new Float32Array(b.pos.length * 6), idx: null }; // separate triangles, one face 0.01 mm off
-  { const p = []; for (let i = 0; i < Q.length; i++) for (let a = 0; a < 3; a++) p.push(b.pos[Q[i] * 3 + a] + (i >= 30 && a === 1 ? 0.01 : 0)); g.pos = new Float32Array(p); }
+  const g = { ...b, idx: null }; // separate triangles, one face 0.0004 mm off (a rounding-size gap)
+  { const p = []; for (let i = 0; i < Q.length; i++) for (let a = 0; a < 3; a++) p.push(b.pos[Q[i] * 3 + a] + (i >= 30 && a === 1 ? 0.0004 : 0)); g.pos = new Float32Array(p); }
   check(cutPart(g, 2, 5).filled && Math.abs(cutPart(g, 2, 5).area - 200) < 0.2, 'section: hairline gaps between faces are bridged');
+  check(cutPart(box(0, 0, 0, 1000, 0.5, 100, Q.slice(0, 30)), 2, 50).filled === false, 'section: a real 0.5 mm slot in a 1 m part stays open');
 }
 
 const browser = await chromium.launch({ executablePath: chromePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -339,6 +340,22 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     const near = (p, x, z) => p && Math.hypot(p[0] - x, p[1] - 40, p[2] - z) < 0.02;
     check(cutPick.lid.part === 1 && near(cutPick.lid.p, 60, 52.5) && cutPick.block.part === 2 && near(cutPick.block.p, 60, 8) && cutPick.cyl.part === 3 && near(cutPick.cyl.p, 90, 20), `section: clicking the cut face picks the part that is cut, at the cut (${JSON.stringify(cutPick.block)})`);
     check(cutPick.snapped && near(cutPick.snap, 70, 13), `section: measuring snaps to corners of the cut (${cutPick.snap.map((x) => x.toFixed(2))})`);
+    // ... but not to a cut corner hidden behind the wall that was clicked, and a corner of one part is also found
+    // from the part next to it (block corner at x = 50, z = 3, clicked just below it, on the floor).
+    const snaps = await page.evaluate(() => { const o = window.__ocv, T = o.controls.target, r = document.getElementById('c').getBoundingClientRect();
+      const look = (p, t) => { o.camera.up.set(0, 0, 1); o.camera.position.set(...p); T.set(...t); o.controls.update(); o.camera.updateMatrixWorld(); };
+      const snap = (x, y, z, dy = 0) => { const v = T.clone().set(x, y, z).project(o.camera), px = (v.x + 1) / 2 * r.width + r.left, py = (1 - v.y) / 2 * r.height + r.top + dy, h = o.pick(px, py); return { part: o.parts.indexOf(h.part), p: o.snapPoint(h, px, py).p.toArray().map((q) => +q.toFixed(2)) }; };
+      look([60, -150, 25], [60, 20, 25]); const wall = snap(3, 40, 3); look([60, 190, 27], [60, 40, 27]); return { wall, joint: snap(50, 40, 3, 3) }; });
+    check(Math.abs(snaps.wall.p[1]) < 0.01, `section: clicking an outside wall does not snap to a cut corner hidden behind it (${JSON.stringify(snaps.wall)})`);
+    check(snaps.joint.part === 0 && near(snaps.joint.p, 50, 3), `section: snaps to a corner of the part next to the one clicked (${JSON.stringify(snaps.joint)})`);
+    // Orthographic, zoomed in: the camera's position can be past the cut face that is on screen.
+    await page.keyboard.press('p');
+    await page.evaluate(() => { const o = window.__ocv; o.camera.position.set(60, 35, 8); o.controls.target.set(60, 10, 8); o.controls.update(); });
+    const orthoHit = await page.evaluate(() => { const o = window.__ocv, r = document.getElementById('c').getBoundingClientRect(), h = o.pick(r.left + r.width / 2, r.top + r.height / 2); return [!!h.cut, o.parts.indexOf(h.part), +h.point.y.toFixed(2)].join(); });
+    check(orthoHit === 'true,2,40', `section: clicking the cut face works in Ortho when zoomed in (${orthoHit})`);
+    await page.keyboard.press('p');
+    // Selecting, colouring and display styles must not work the cut out again (slow on big models).
+    check(await page.evaluate(() => { const o = window.__ocv, k = o.cut.parts.get(o.parts[0]); o.selectParts([o.parts[2]], false); const d = document.getElementById('display'); d.value = 'xray'; d.dispatchEvent(new Event('change')); const same = o.cut.parts.get(o.parts[0]) === k; d.value = 'shaded-edges'; d.dispatchEvent(new Event('change')); o.selectParts([], false); return same; }), 'section: selecting a part or changing the display style reuses the cut');
     // Changing the STEP detail reads the file again: what was hidden, coloured and the section position must stay.
     await secSet('y', 300, false);
     await page.evaluate(() => { const o = window.__ocv; o.selectParts([o.parts[0]], false); document.querySelector('#swatches [data-color="#d64545"]').click(); o.setVisible([o.parts[1]], false); });
@@ -346,6 +363,15 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
       await page.waitForFunction((k) => window.__ocv.loadCount > k && document.getElementById('loading').hidden, n, { timeout: 60000 }); };
     await setDetail('coarse');
     const kept = await page.evaluate(() => [window.__ocv.parts.map((p) => p.visible).join(), window.__ocv.parts[0].userColor, document.getElementById('sec-slider').value].join(' '));
+    await setDetail('normal');
+    const cancelled = await page.evaluate(async () => { const q = document.getElementById('set-quality'); q.value = 'fine'; q.dispatchEvent(new Event('change')); await new Promise((r) => setTimeout(r, 0));
+      const t0 = performance.now(); while (!document.getElementById('loading').hidden && performance.now() - t0 < 15000) { document.getElementById('btn-cancel').click(); await new Promise((r) => setTimeout(r, 5)); }
+      return [q.value, JSON.parse(localStorage.getItem('ocv-settings')).quality].join(); });
+    check(cancelled === 'normal,normal', `cancelling a STEP detail change puts the setting back (${cancelled})`);
+    const rapid = await page.evaluate(async () => { const q = document.getElementById('set-quality'), n = window.__ocv.loadCount, tris = () => window.__ocv.parts.reduce((a, p) => a + p.tris, 0), was = tris(); const set = (v) => { q.value = v; q.dispatchEvent(new Event('change')); };
+      set('fine'); await new Promise((r) => setTimeout(r, 30)); set('coarse'); const t0 = performance.now(); while (performance.now() - t0 < 30000 && !(window.__ocv.loadCount > n && document.getElementById('loading').hidden)) await new Promise((r) => setTimeout(r, 20));
+      const out = [window.__ocv.loadCount - n, tris() < was, q.value, JSON.parse(localStorage.getItem('ocv-settings')).quality].join(); return out; });
+    check(rapid === '1,true,coarse,coarse', `changing the detail twice quickly ends on the last choice (${rapid})`);
     await setDetail('normal');
     check(kept === 'true,false,true,true #d64545 300', `changing the STEP detail keeps hidden parts, colours and the section position (${kept})`);
     await page.evaluate(() => { window.__ocv.setSection(false); window.__ocv.selectParts([], false); });
@@ -362,6 +388,22 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     await page.evaluate(() => { document.getElementById('toast').className = ''; });
     await page.setInputFiles('#file', tmp('ocv-points.ply', 'ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 0\n'));
     check((await toastText()).includes('point cloud'), 'a PLY point cloud is refused with a reason (it used to be drawn as random triangles)');
+    await load(page, tmp('ocv-facecolour.ply', 'ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 4\nproperty list uchar int vertex_indices\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n0 0 0\n10 0 0\n0 10 0\n0 0 10\n3 0 2 1 255 0 0\n3 0 1 3 0 255 0\n3 1 2 3 0 0 255\n3 2 0 3 9 9 9\n'));
+    check(await page.evaluate(() => window.__ocv.parts.length === 1 && window.__ocv.parts[0].tris === 4), 'a PLY with a colour per face opens (it is not a point cloud)');
+    // Opening a file while the air calculation runs: the calculation stops and the new file's progress box stays.
+    await load(page, ENCLOSURE);
+    const overAir = await page.evaluate(async (good) => { const L = document.getElementById('loading'), n = window.__ocv.loadCount; let early = 0; const mo = new MutationObserver(() => { if (L.hidden && window.__ocv.loadCount === n) early++; }); mo.observe(L, { attributes: true, attributeFilter: ['hidden'] });
+      const a = window.__ocv.runAir(); await new Promise((r) => setTimeout(r, 60)); const b = window.__ocv.loadSources([{ name: 'next.stp', size: 3, buffer: new TextEncoder().encode(good).buffer }]); await Promise.all([a, b]); mo.disconnect();
+      return [early, window.__ocv.loadCount - n, document.getElementById('air-result').textContent, L.hidden].join('|'); }, fs.readFileSync(ENCLOSURE, 'latin1'));
+    check(overAir === '0|1||true', `opening a file during the air calculation takes over cleanly (${overAir})`);
+    // One open part must not turn the inside of other parts the cut colour.
+    await load(page, tmp('ocv-mixed.obj', 'o Cut\nv 20 0 0\nv 30 0 0\nv 30 0 10\nv 20 0 10\nf 1 2 3\nf 1 3 4\no Uncut\nv -20 0 0\nv -10 0 0\nv -10 0 2\nv -20 0 2\nf 5 6 7\nf 5 7 8\n'));
+    await secSet('z', 500, false);
+    const paint = await page.evaluate(async () => { const o = window.__ocv, T = o.controls.target; const at = async (x, z) => { o.camera.up.set(0, 0, 1); o.camera.position.set(x, 30, z); T.set(x, 0, z); o.controls.update();
+        const r = await o.captureImage({ scale: 1, format: 'png', bg: 'white', measures: false }), im = await createImageBitmap(r.blob), cv = new OffscreenCanvas(im.width, im.height), c = cv.getContext('2d'); c.drawImage(im, 0, 0); return [...c.getImageData(im.width / 2, im.height / 2, 1, 1).data].slice(0, 3).join(); };
+      return { cut: await at(25, 2), uncut: await at(-15, 1) }; });
+    check(paint.cut === '190,55,11' && paint.uncut !== paint.cut, `section: only an open part that is cut shows its inside in the cut colour (${JSON.stringify(paint)})`);
+    await page.evaluate(() => window.__ocv.setSection(false));
     await page.evaluate(() => { const f = new File(['x'], 'gone.stl'); f.arrayBuffer = () => Promise.reject(new Error('NotFoundError')); const e = new Event('drop', { cancelable: true }); e.dataTransfer = { files: [f] }; window.dispatchEvent(e); });
     check((await toastText()).includes('Could not read gone.stl'), 'a file that cannot be read is reported (it used to do nothing)');
     const hidden = await page.evaluate(async (good) => { // times the progress box disappears before the good file is open

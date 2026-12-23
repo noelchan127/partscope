@@ -258,21 +258,8 @@ let modelInfo = null;
 // ---------------------------------------------------------------- materials
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
 const CUT_COLOR = '#be370b';
-// Inside walls are painted in the cut colour only when a cut part is not a closed solid (its cut can't be filled).
-const capUniforms = { uCap: { value: 0 }, uCapColor: { value: new THREE.Color().setStyle(CUT_COLOR, THREE.LinearSRGBColorSpace) } };
 const matCache = new Map();
 const DEFAULT_COLOR = '#b4bac2';
-function patchCap(mat) {
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uCap = capUniforms.uCap;
-    shader.uniforms.uCapColor = capUniforms.uCapColor;
-    shader.fragmentShader = 'uniform float uCap;\nuniform vec3 uCapColor;\n' + shader.fragmentShader.replace(
-      '#include <dithering_fragment>',
-      '#include <dithering_fragment>\n\tif (uCap > 0.5 && !gl_FrontFacing) gl_FragColor = vec4(uCapColor, 1.0);');
-  };
-  mat.customProgramCacheKey = () => 'cap';
-  return mat;
-}
 function shadedMaterial(key) {
   let m = matCache.get(key);
   if (!m) {
@@ -280,12 +267,12 @@ function shadedMaterial(key) {
     if (key === 'default') c.set(settings.modelColor || DEFAULT_COLOR);
     else if (key[0] === '#') c.set(key);
     else { const [r, g, b] = key.split(',').map(Number); c.setRGB(r, g, b, THREE.SRGBColorSpace); }
-    m = patchCap(new THREE.MeshStandardMaterial({ color: c, metalness: 0.08, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    m = new THREE.MeshStandardMaterial({ color: c, metalness: 0.08, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     matCache.set(key, m);
   }
   return m;
 }
-const hiddenLineMat = patchCap(new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+const hiddenLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const xrayMat = new THREE.MeshStandardMaterial({ color: settings.modelColor || DEFAULT_COLOR, metalness: 0, roughness: 0.6, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x1d2127 });
 const highlightMat = new THREE.MeshBasicMaterial({ color: 0x2f81f7, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -296,8 +283,10 @@ const airMat = new THREE.MeshLambertMaterial({ color: 0x1e9bff, emissive: 0x0a3d
 const cutMat = new THREE.MeshBasicMaterial({ color: CUT_COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const cutSelMat = new THREE.MeshBasicMaterial({ color: 0x2f81f7, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
 const cutLineMat = new THREE.LineBasicMaterial({ color: 0x1d2127 });
+// A cut part that is not a closed solid can't be filled: its inside walls are painted in the cut colour instead.
+const cutOpenMat = new THREE.MeshBasicMaterial({ color: CUT_COLOR, side: THREE.BackSide, polygonOffset: true, polygonOffsetFactor: 0.5, polygonOffsetUnits: 0.5 });
 const cutFace = new CutFace(modelRoot, cutMat, 0.1), cutSelFace = new CutFace(modelRoot, cutSelMat, 1.1);
-function allModelMaterials() { return [...matCache.values(), hiddenLineMat, xrayMat, edgeMat, highlightMat, airMat]; }
+function allModelMaterials() { return [...matCache.values(), hiddenLineMat, xrayMat, edgeMat, highlightMat, airMat, cutOpenMat]; }
 
 // The air preview shows X-ray temporarily without changing the saved display style.
 let displayOverride = null;
@@ -316,6 +305,7 @@ function updateDisplayMaterials() {
   cutMat.opacity = xray ? 0.4 : 1; cutMat.depthWrite = !xray;
   cutFace.setTransparent(xray);
   cutFace.on = mode !== 'wire';
+  cutOpenMat.visible = mode !== 'wire' && !xray;
   cutDirty = true;
   for (const b of batches) {
     b.visible = mode !== 'wire';
@@ -327,6 +317,7 @@ function updateDisplayMaterials() {
 // The current cut: plane axis, position used, position shown in the panel, and the cut outline per part.
 const cut = { ax: 2, at: 0, shown: 0, parts: new Map() };
 let cutDirty = false, cutLinesObj = null;
+const cutOpen = new Map(); // part -> mesh painting its inside walls (see cutOpenMat)
 
 // ---------------------------------------------------------------- batching
 function partColorKey(p) {
@@ -652,12 +643,12 @@ let geoWorker = null;
 function getGeo() { if (!geoWorker) geoWorker = workerFromScript('w-geo'); return geoWorker; }
 
 let jobSeq = 0;
-let currentJob = 0;
 function runOcct(format, buffer, onProgress) {
   return new Promise((resolve, reject) => {
     let done = false, cleanup = () => {};
-    const finish = (fn, v) => { if (done) return; done = true; cleanup(); fn(v); };
-    cancelHook = () => { killOcct(); finish(reject, new Error('cancelled')); };
+    const cancel = () => { killOcct(); finish(reject, new Error('cancelled')); };
+    const finish = (fn, v) => { if (done) return; done = true; if (cancelHook === cancel) cancelHook = null; cleanup(); fn(v); };
+    cancelHook = cancel;
     getOcct().then((w) => {
       if (done) return;
       const id = ++jobSeq;
@@ -678,12 +669,24 @@ function runOcct(format, buffer, onProgress) {
   });
 }
 let cancelHook = null;
+let modelQuality = null; // STEP detail the model shown was made with (null: no STEP, IGES or BREP file in it)
 let loadCount = 0;
 
 // ---------------------------------------------------------------- loading
 const overlay = $('#loading');
 function showLoading(text, sub = '') { overlay.hidden = false; $('#loading-text').textContent = text; $('#loading-sub').textContent = sub; }
 function hideLoading() { overlay.hidden = true; cancelHook = null; }
+// One long job at a time owns the progress box (opening files, the air calculation). Starting a new one cancels the
+// one before it, and whatever that one still does on its way out no longer touches the box.
+let busySeq = 0;
+function startBusy(text, sub) {
+  const cancel = cancelHook, id = ++busySeq;
+  cancelHook = null;
+  if (cancel) cancel();
+  showLoading(text, sub);
+  const current = () => id === busySeq;
+  return { current, show: (t, s) => { if (current()) showLoading(t, s); }, done: () => { if (current()) hideLoading(); } };
+}
 $('#btn-cancel').addEventListener('click', () => { if (cancelHook) cancelHook(); });
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 function ext(name) { const m = /\.([^.]+)$/.exec(name.toLowerCase()); return m ? m[1] : ''; }
@@ -703,8 +706,9 @@ async function openFiles(fileList) {
   else if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
 }
 
+// Returns true when a model was opened, false when not, null when another file was opened meanwhile.
 async function loadSources(sources, opts = {}) {
-  const job = ++currentJob;
+  const busy = startBusy(`Opening ${sources[0].name}`);
   // Keep a copy of the files only if a STEP/IGES/BREP file is among them (needed to re-mesh at another detail level).
   const keepBuffers = sources.some((s) => FORMATS[ext(s.name)] === 'occt');
   const t0 = performance.now();
@@ -721,52 +725,57 @@ async function loadSources(sources, opts = {}) {
       const kind = FORMATS[e];
       const label = `Opening ${src.name}`;
       const keep = keepBuffers ? src.buffer.slice(0) : null;
-      showLoading(label, fmtBytes(src.size));
+      busy.show(label, fmtBytes(src.size));
       await nextFrame();
+      if (!busy.current()) return null;
       let node;
       if (kind === 'occt') {
-        if (!occtWorker) showLoading(label, 'Starting the STEP engine…');
+        if (!occtWorker) busy.show(label, 'Starting the STEP engine…');
         const fmt = e === 'stp' ? 'step' : e === 'igs' ? 'iges' : e === 'brp' ? 'brep' : e;
-        const res = await runOcct(fmt, src.buffer, (t) => showLoading(label, t));
-        if (job !== currentJob) return;
+        const res = await runOcct(fmt, src.buffer, (t) => busy.show(label, t));
+        if (!busy.current()) return null;
         if (!res.meshes.length) throw new Error(`No 3D geometry was found in ${src.name}. If it is an assembly, its parts may be stored in separate files; open those, or export the assembly as a single STEP file.`);
         tessMs += res.tessMs;
         const meshParts = res.meshes.map((m) => makePart(m.name, m.pos, m.nrm, m.idx, m.edges, m.color, newParts));
         node = buildOcctTree(res.root, meshParts, src.name);
       } else if (kind === 'stl') {
         node = await loadSTL(src, newParts, pendingEdges, label);
+        if (!busy.current()) return null;
       } else {
         node = loadWithThree(kind, src, newParts, pendingEdges);
       }
       node.file = { name: src.name, size: src.size, format: FORMAT_NAMES[e], buffer: keep };
       fileNodes.push(node);
       } catch (err) {
-        if (err.message === 'cancelled' || job !== currentJob) throw err;
+        if (err.message === 'cancelled' || !busy.current()) throw err;
         newParts.length = before; // drop anything half-read from this file
         failed.push({ name: src.name, msg: err.message || String(err) });
       }
     }
   } catch (err) {
-    if (job !== currentJob) return; // another file was opened meanwhile: leave its progress box alone
-    hideLoading();
+    if (!busy.current()) return null;
+    busy.done();
     if (err.message !== 'cancelled') toast(err.message || String(err), true);
-    return;
+    return false;
   }
-  if (job !== currentJob) return;
-  showLoading('Building scene…');
+  busy.show('Building scene…');
   await nextFrame();
+  if (!busy.current()) return null;
   if (!newParts.length) {
-    hideLoading();
+    busy.done();
     if (failed.length === 1) toast(failed[0].msg, true);
     else if (failed.length) toast(`None of the ${failed.length} files could be opened. ${failed[0].msg}`, true);
     else toast('No 3D geometry was found in this file.', true);
-    return;
+    return false;
   }
+  modelQuality = keepBuffers ? settings.quality : null;
+  if (keepBuffers) saveSettings(); // a detail level is remembered once it has worked
   setModel(newParts, fileNodes, performance.now() - t0, tessMs, opts.keepView);
   loadCount++;
   for (const pe of pendingEdges) pe();
-  hideLoading();
+  busy.done();
   if (failed.length) toast(`Could not open ${failed.map((f) => f.name).join(', ')}: ${failed.length === 1 ? failed[0].msg : 'no 3D geometry or unreadable.'}`, true);
+  return true;
 }
 
 function makePart(name, pos, nrm, idx, edges, color, list) {
@@ -794,6 +803,7 @@ function loadSTL(src, newParts, pendingEdges, label) {
         part = makePart(src.name.replace(/\.[^.]+$/, ''), d.pos, d.nrm, null, null, null, newParts);
         const node = { name: src.name, children: [], parts: [part] };
         part.node = node;
+        if (cancelHook === cancel) cancelHook = null; // from here the worker only finds the edges, in the background
         resolve(node);
       } else if (d.type === 'edges') {
         done();
@@ -805,7 +815,8 @@ function loadSTL(src, newParts, pendingEdges, label) {
     const onErr = () => { done(); w.terminate(); geoWorker = null; reject(new Error('The file is too large to open on this device, or it is damaged.')); };
     w.addEventListener('message', onMsg);
     w.addEventListener('error', onErr);
-    cancelHook = () => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); w.terminate(); geoWorker = null; reject(new Error('cancelled')); };
+    const cancel = () => { done(); w.terminate(); geoWorker = null; reject(new Error('cancelled')); };
+    cancelHook = cancel;
     showLoading(label, 'Reading triangles…');
     w.postMessage({ type: 'stl', id, buffer: src.buffer }, [src.buffer]);
   });
@@ -816,7 +827,11 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
   if (kind === 'obj') obj = new OBJLoader().parse(new TextDecoder().decode(src.buffer));
   else if (kind === 'ply') {
     const g = new PLYLoader().parse(src.buffer);
-    if (!g.index) throw new Error(`${src.name} is a point cloud (it has points but no surfaces), which cannot be shown.`);
+    // (No index alone doesn't mean no surfaces: the loader also drops it for files with a colour per face.)
+    const head = new TextDecoder().decode(new Uint8Array(src.buffer, 0, Math.min(65536, src.buffer.byteLength))).split('end_header')[0];
+    if (!g.index && !/^\s*element\s+(face|tristrips)\s+0*[1-9]/m.test(head)) {
+      throw new Error(/^\s*element\s+vertex\s+0*[1-9]/m.test(head) ? `${src.name} is a point cloud (it has points but no surfaces), which cannot be shown.` : `No 3D geometry was found in ${src.name}.`);
+    }
     obj = new THREE.Mesh(g, new THREE.MeshStandardMaterial());
     obj.name = src.name.replace(/\.[^.]+$/, '');
   } else if (kind === '3mf') obj = new ThreeMFLoader().parse(src.buffer);
@@ -1161,7 +1176,7 @@ async function showAirPreview(on) {
   if (!airGrid || airPreview) return;
   const id = ++airBuildId, grid = airGrid;
   let cancelled = false;
-  showLoading('Building the 3D view of the air…', '');
+  const busy = startBusy('Building the 3D view of the air…', '');
   cancelHook = () => { cancelled = true; };
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -1187,7 +1202,7 @@ async function showAirPreview(on) {
   } catch (e) {
     toast('Could not build the 3D view: ' + (e && e.message ? e.message : e), true);
     const cb = $('#air-show'); if (cb) cb.checked = false;
-  } finally { hideLoading(); }
+  } finally { busy.done(); }
 }
 function clearAirPreview() {
   airBuildId++;
@@ -1198,22 +1213,22 @@ function clearAirPreview() {
 }
 async function runAir() {
   const { list, what, key } = airParts();
-  if (airBusy) return;
+  if (airBusy || !overlay.hidden) return;
   if (!list.length) { updateAirScope(); return; }
   const seal = Math.max(0, parseFloat($('#air-seal').value) || 0);
   const res = Number($('#air-res').value) || 300;
   const out = $('#air-result');
   let cancelled = false;
   airBusy = true;
-  showLoading('Working out the air inside…', '');
+  const busy = startBusy('Working out the air inside…', '');
   cancelHook = () => { cancelled = true; };
   const t0 = performance.now();
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the spinner appear first
     const props = combinedProps(list);
     clearAirPreview();
-    const r = await enclosedAir(list, { res, seal, keepGrid: true }, (msg) => { $('#loading-sub').textContent = msg; }, () => cancelled);
-    if (!r) { out.innerHTML = ''; return; }
+    const r = await enclosedAir(list, { res, seal, keepGrid: true }, (msg) => busy.show('Working out the air inside…', msg), () => cancelled);
+    if (!r || cancelled) { out.innerHTML = ''; return; }
     airKey = key;
     airGrid = r.grid && r.air > 0 && r.enclosedVoxels > 0 ? r.grid : null;
     const rows = [`<dt>Air inside</dt><dd><b>${fmtVol(r.air)}</b></dd>`, `<dt>Parts' volume</dt><dd>${fmtVol(props.vol)}</dd>`];
@@ -1235,7 +1250,7 @@ async function runAir() {
     out.innerHTML = `<p class="warn">${esc(e && e.message ? e.message : String(e))}</p>`;
   } finally {
     airBusy = false;
-    hideLoading();
+    busy.done();
   }
 }
 $('#btn-air').addEventListener('click', () => setAirPanel($('#air-panel').hidden));
@@ -1252,6 +1267,10 @@ function pick(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+  if (camera === ortho) { // orthographic also shows what lies behind the camera's position: start where the view starts
+    updateClipRange();
+    raycaster.ray.origin.addScaledVector(raycaster.ray.direction, ortho.near);
+  }
   const targets = batches; // only visible parts are batched; meshes may be hidden in Edges-only mode but are still pickable
   if (!targets.length) return null;
   for (const b of targets) ensureBVH(b);
@@ -1345,12 +1364,17 @@ function snapPoint(h, clientX, clientY, touch) {
       if (!sectionOn || clipPlane.distanceToPoint(v) >= 0) consider(); // not to a corner that is cut away
     }
   }
-  const k = sectionOn && cut.parts.get(h.part);
-  if (k) { // corners of the cut itself
-    const c = cutCorners(k);
-    for (let i = 0; i < c.length; i += 2) {
-      v.setComponent(cut.ax, cut.shown).setComponent((cut.ax + 1) % 3, c[i]).setComponent((cut.ax + 2) % 3, c[i + 1]);
-      consider();
+  if (sectionOn) { // corners of the cut itself
+    // On the cut face: of any part, so a corner is also found from the neighbour's side of a joint. On another
+    // face: only corners in the plane of that face; the rest are round an edge or hidden behind the part.
+    const tol = sceneSphere.radius * 1e-4;
+    for (const [part, k] of cut.parts) {
+      if (!h.cut && part !== h.part) continue;
+      const c = cutCorners(k);
+      for (let i = 0; i < c.length; i += 2) {
+        v.setComponent(cut.ax, cut.shown).setComponent((cut.ax + 1) % 3, c[i]).setComponent((cut.ax + 2) % 3, c[i + 1]);
+        if (h.cut || Math.abs(s.copy(v).sub(h.point).dot(h.face.normal)) < tol) consider();
+      }
     }
   }
   return best ? { p: best, snapped: true } : { p: h.point.clone(), snapped: false };
@@ -1476,19 +1500,25 @@ function updateCut() {
   if (!cutDirty) return;
   cutDirty = false;
   if (cutLinesObj) { disposeObj(cutLinesObj); cutLinesObj = null; }
-  cut.parts.clear();
-  let open = false;
+  // Selecting, colouring or changing the display style leaves the plane where it was: keep the outlines already worked out.
+  const key = `${cut.ax} ${cut.at}`, known = key === cut.key ? cut.parts : new Map();
+  cut.key = key; cut.parts = new Map();
   if (sectionOn) {
     for (const p of parts) {
-      if (!p.visible) continue;
-      const k = cutPart(p, cut.ax, cut.at);
-      if (k) { cut.parts.set(p, k); if (!k.filled) open = true; }
+      const k = p.visible && (known.get(p) || cutPart(p, cut.ax, cut.at));
+      if (k) cut.parts.set(p, k);
     }
+  }
+  for (const [p, m] of cutOpen) if (!cut.parts.has(p) || cut.parts.get(p).filled) { disposeObj(m); cutOpen.delete(p); }
+  for (const [p, k] of cut.parts) {
+    if (k.filled || cutOpen.has(p)) continue;
+    const m = new THREE.Mesh(concatParts([p]).geometry, cutOpenMat);
+    m.matrixAutoUpdate = false; m.raycast = () => {};
+    modelRoot.add(m); cutOpen.set(p, m);
   }
   const list = [...cut.parts.values()];
   cutFace.set(cutFace.on ? list : [], cut.ax, cut.at);
   cutSelFace.set([...cut.parts].filter(([p]) => selection.has(p.id)).map(([, k]) => k), cut.ax, cut.at);
-  capUniforms.uCap.value = open ? 1 : 0;
   if (list.length) { // in plain Shaded they have the cut's own colour: not seen as lines, but they close hairline joints between parts
     cutLinesObj = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(cutLines(list, cut.ax, cut.at), 3)), cutLineMat);
     cutLinesObj.matrixAutoUpdate = false; cutLinesObj.frustumCulled = false; cutLinesObj.renderOrder = 0.4;
@@ -1765,7 +1795,7 @@ async function pullAndroidFiles() {
   let list = [];
   try { list = JSON.parse(ANDROID_HOST.takeOpenedFiles() || '[]'); } catch (e) { return; }
   if (!list.length) return;
-  showLoading('Opening ' + list.map((f) => f.name).join(', '));
+  const busy = startBusy('Opening ' + list.map((f) => f.name).join(', '));
   try {
     const sources = [];
     for (const f of list) {
@@ -1774,24 +1804,26 @@ async function pullAndroidFiles() {
       const buf = await res.arrayBuffer();
       sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
     }
-    hideLoading();
+    if (!busy.current()) return; // another file was opened meanwhile
+    busy.done();
     openSources(sources);
-  } catch (e) { hideLoading(); toast('Could not open the file: ' + e.message, true); }
+  } catch (e) { busy.done(); toast('Could not open the file: ' + e.message, true); }
 }
 async function pullTauriFiles() {
   let list = [];
   try { list = await TAURI.core.invoke('take_opened_files'); } catch (e) { return; }
   if (!list.length) return;
-  showLoading('Opening ' + list.map((f) => f.name).join(', '));
+  const busy = startBusy('Opening ' + list.map((f) => f.name).join(', '));
   try {
     const sources = [];
     for (const f of list) {
       const buf = await TAURI.core.invoke('read_opened_file', { id: f.id });
       sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
     }
-    hideLoading();
+    if (!busy.current()) return; // another file was opened meanwhile
+    busy.done();
     openSources(sources);
-  } catch (e) { hideLoading(); toast('Could not open the file: ' + (e.message || e), true); }
+  } catch (e) { busy.done(); toast('Could not open the file: ' + (e.message || e), true); }
 }
 window.__ocvHostEvent = (type, arg) => {
   if (type === 'open') pullAndroidFiles();
@@ -1910,9 +1942,13 @@ rotSel.addEventListener('change', () => {
 });
 const qSel = $('#set-quality'); qSel.value = settings.quality;
 qSel.addEventListener('change', async () => {
-  settings.quality = qSel.value; saveSettings();
-  const brepFiles = loadedFiles.filter((f) => ['STEP', 'IGES', 'BREP'].includes(f.format));
-  if (brepFiles.length && loadedFiles.every((f) => f.buffer)) await loadSources(loadedFiles.map((f) => ({ name: f.name, size: f.size, buffer: f.buffer.slice(0) })), { keepView: true });
+  settings.quality = qSel.value;
+  if (modelQuality && loadedFiles.every((f) => f.buffer)) {
+    const ok = await loadSources(loadedFiles.map((f) => ({ name: f.name, size: f.size, buffer: f.buffer.slice(0) })), { keepView: true });
+    if (ok === null) return; // changed again, or another file opened: that one decides
+    if (!ok) { settings.quality = qSel.value = modelQuality; } // cancelled or failed: the model shown is still the old one
+  }
+  saveSettings();
 });
 const colSel = $('#set-colors'); colSel.checked = settings.fileColors;
 colSel.addEventListener('change', () => { settings.fileColors = colSel.checked; saveSettings(); rebuildBatches(); });

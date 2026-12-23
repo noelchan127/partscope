@@ -12,9 +12,9 @@ import * as THREE from 'three';
 /*
  * p: { pos, idx, bbox }, ax: 0 | 1 | 2 (axis the plane is perpendicular to), c: plane position.
  * 2D coordinates are (u, v) = (axis ax+1, axis ax+2), so u x v points along +ax.
- * Returns null when the plane misses the part, otherwise { seg, n, filled, box, id }:
+ * Returns null when the plane misses the part, otherwise { seg, n, filled, area, box }:
  *   seg     Float64Array of n segments (u0, v0, u1, v1)
- *   filled  true when the outline is closed. Small gaps between faces are bridged; surfaces and meshes with
+ *   filled  true when the outline is closed. Hairline gaps between faces are bridged; surfaces and meshes with
  *           real holes stay open and cannot be filled.
  *   box     [umin, vmin, umax, vmax]
  */
@@ -54,7 +54,6 @@ export function cutPart(p, ax, c) {
   let cap = 16; while (cap < n * 4) cap <<= 1;
   const mask = cap - 1, table = new Int32Array(cap).fill(-1);
   const qu = new Int32Array(n * 2), qv = new Int32Array(n * 2), at = new Int32Array(n * 2), bal = new Int32Array(n * 2);
-  const id = new Int32Array(n * 2);
   let nu = 0;
   for (let e = 0; e < n * 2; e++) {
     const x = Math.round((seg[e * 2] - u0) / q), y = Math.round((seg[e * 2 + 1] - v0) / q);
@@ -65,7 +64,6 @@ export function cutPart(p, ax, c) {
       if (qu[w] === x && qv[w] === y) break;
       h = (h + 1) & mask;
     }
-    id[e] = w;
     seg[e * 2] = seg[at[w] * 2]; seg[e * 2 + 1] = seg[at[w] * 2 + 1];
     bal[w] += e & 1 ? 1 : -1; // +1 where a segment ends, -1 where one starts
   }
@@ -73,7 +71,7 @@ export function cutPart(p, ax, c) {
   for (let w = 0; w < nu; w++) for (let k = Math.abs(bal[w]); k > 0; k--) (bal[w] > 0 ? ends : starts).push(w);
   let filled = ends.length <= 1000;
   if (filled && ends.length) {
-    const near = (size * 1e-3) ** 2, extra = [];
+    const near = (size * 2e-5) ** 2, extra = []; // 0.02 mm on a 1 m part: a real slot must stay open
     for (const w of ends) {
       const x = seg[at[w] * 2], y = seg[at[w] * 2 + 1];
       let best = -1, bd = near;
@@ -94,8 +92,10 @@ export function cutPart(p, ax, c) {
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   for (let o = 0; o < n * 4; o += 4) {
     area += (seg[o] - u0) * (seg[o + 3] - v0) - (seg[o + 2] - u0) * (seg[o + 1] - v0);
-    if (seg[o] < box[0]) box[0] = seg[o]; if (seg[o] > box[2]) box[2] = seg[o];
-    if (seg[o + 1] < box[1]) box[1] = seg[o + 1]; if (seg[o + 1] > box[3]) box[3] = seg[o + 1];
+    for (let k = o; k < o + 4; k += 2) {
+      if (seg[k] < box[0]) box[0] = seg[k]; if (seg[k] > box[2]) box[2] = seg[k];
+      if (seg[k + 1] < box[1]) box[1] = seg[k + 1]; if (seg[k + 1] > box[3]) box[3] = seg[k + 1];
+    }
   }
   if (filled && area < 0) for (let o = 0; o < n * 4; o += 4) { const x = seg[o], y = seg[o + 1]; seg[o] = seg[o + 2]; seg[o + 1] = seg[o + 3]; seg[o + 2] = x; seg[o + 3] = y; }
   return { seg, n, filled, area: filled ? Math.abs(area) / 2 : 0, box, corners: null };
