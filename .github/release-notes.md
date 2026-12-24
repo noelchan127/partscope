@@ -17,7 +17,7 @@ Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD file
 
 The Windows app is not code-signed, so Windows may show "Windows protected your PC" the first time: choose **More info → Run anyway**.
 
-### For the next release
+### Changes in v1.3.0
 - **3MF files open at the right size.** The unit stated in the file (inch, centimetre, metre, …) is now used. Before, it was ignored, so sizes, volume and mass were wrong unless the file was in millimetres.
 - **Colours of single faces are shown** (STEP, IGES, 3MF). Before, only one colour per part was shown, and one coloured face could paint the whole part.
 - 3MF: an object with several colours is one part again, so its volume, mass and section are right. Colour groups are shown, objects without a colour (or with a picture on them, which is not shown) use the model colour instead of white, and flat faces are no longer shaded like pillows (also in PLY files).
@@ -33,7 +33,7 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Section view and Measure can be used together: their panels are now one below the other. Before, the Measure panel covered the section controls.
 - The axis letters in the corner are clear white again, without heavy dark outlines.
 - Air inside: selecting other parts while it was being worked out could show the result under the wrong parts.
-- Phones: the display style name is centred in its box.
+- Phones: the display style name is centred in its box. Touch screens no longer show mouse tips in the status bar.
 - Android and Windows: Cancel works while a file opened from another app is still being read (e.g. from cloud storage), and one unreadable file no longer stops the others from opening.
 - Escape closes an open menu, and shortcuts no longer change the view or hide parts behind the progress box.
 - Fixed: if a high-resolution screenshot failed, for example because memory ran out, the view could stay changed.
