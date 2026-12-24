@@ -40,6 +40,9 @@ const TAURI = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__ : nul
 const EDITION = TAURI ? 'windows' : ANDROID_HOST ? 'android' : /^https?:$/.test(location.protocol) ? 'web-online' : 'web-file';
 const WEB_URL = 'https://noelchan127.github.io/partscope/';
 const mqMobile = window.matchMedia('(max-width: 760px)');
+// A phone on its side: too little room for the side panel, so it starts closed there. Opening it is not remembered.
+const mqShort = window.matchMedia('(min-width: 761px) and (max-height: 480px) and (pointer: coarse)');
+let shortSide = false;
 function saveSettings() { try { localStorage.setItem('ocv-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } }
 
 const QUALITY = {
@@ -921,34 +924,50 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
   return fileNode;
 }
 const DEFAULT_MATERIAL_NAME = THREE.Loader.DEFAULT_MATERIAL_NAME; // what the loaders call a mesh without a material
-// What the 3MF loader leaves out. unit: millimetres per unit of the file. buffer: a package of several model files
-// (3MF production extension, e.g. from Bambu Studio or OrcaSlicer) numbers its objects per file, but the loader keeps
-// one list for all of them, so the last object 1 replaced the others: give them numbers of their own.
+// What the 3MF loader leaves out. unit: millimetres per unit of the main model file. buffer: the package, put in order
+// for the loader where needed. A package can have several model files (3MF production extension, e.g. from Bambu Studio
+// or OrcaSlicer), and the loader: keeps one list of objects for all of them, so equal ids overwrite each other; ignores
+// that each file has a unit of its own; and only finds files in the usual places.
+const UNITS_3MF = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
 function prepare3MF(buffer) {
   let unit = 1;
   try {
     const zip = unzipSync(new Uint8Array(buffer), { filter: (f) => /\.(model|rels)$/i.test(f.name) }), names = Object.keys(zip).filter((n) => /\.model$/i.test(n));
-    const main = names.find((n) => /^3D\/[^/]*\.model$/.test(n)) || names[0]; // the one the loader builds
-    const word = (/<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']/.exec(new TextDecoder().decode(zip[main].subarray(0, 65536))) || [])[1] || '';
-    unit = { micron: 0.001, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[word.toLowerCase()] || 1;
-    if (names.length > 1) buffer = renumber3MF(buffer, zip, names, main) || buffer;
+    const text = (n, end) => new TextDecoder().decode(zip[n].subarray(0, end)), unitOf = (n) => UNITS_3MF[((/<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']/.exec(text(n, 65536)) || [])[1] || '').toLowerCase()] || 1;
+    // Paths may be written in several ways; upper and lower case count as the same.
+    const plain = (p) => { try { return decodeURIComponent(p); } catch (e) { return p; } }, tidy = (p) => plain(p).replace(/^(\.?\/)+/, '').toLowerCase(), byPath = (p) => names.find((n) => tidy(n) === tidy(p));
+    const rels = Object.keys(zip).find((n) => tidy(n) === '_rels/.rels'), target = rels && (/\sTarget\s*=\s*["']([^"']+\.model)["']/i.exec(text(rels)) || [])[1];
+    const main = (target && byPath(target)) || names.find((n) => /^3D\/[^/]*\.model$/.test(n)) || names[0];
+    unit = unitOf(main);
+    const usual = rels === '_rels/.rels' && target === '/' + main && /^3D\/[^/]*\.model$/.test(main) && names.every((n) => n === main || /^3D\/.*\/[^/]*\.model$/.test(n));
+    if (names.length > 1 || !usual) buffer = repack3MF(buffer, names, main, byPath, (n) => unitOf(n) / unit, text, usual) || buffer;
   } catch (e) { /* not a readable package: the loader says so */ }
   return { unit, buffer };
 }
-function renumber3MF(buffer, zip, names, main) {
-  const TAG = /<(?:[\w.-]+:)?(object|component|item)\b[^>]*>/g, ID = /(\sid\s*=\s*["'])([^"']*)/, REF = /(\sobjectid\s*=\s*["'])([^"']*)/, PATH = /\s(?:[\w.-]+:)?path\s*=\s*["']\/?([^"']*)/;
-  const text = {}, seen = new Set(); let twice = false;
+function repack3MF(buffer, names, main, byPath, ratio, read, usual) {
+  const TAG = /<(?:[\w.-]+:)?(object|component|item)\b[^>]*>/g, VERTEX = /<(?:[\w.-]+:)?vertex\b[^>]*>/g, ID = /(\sid\s*=\s*["'])([^"']*)/, REF = /(\sobjectid\s*=\s*["'])([^"']*)/, PATH = /\s(?:[\w.-]+:)?path\s*=\s*["']([^"']*)/;
+  const text = {}, seen = new Set(); let needed = !usual;
   for (const n of names) {
-    text[n] = new TextDecoder().decode(zip[n]);
-    for (const m of text[n].matchAll(TAG)) if (m[1] === 'object') { const id = (ID.exec(m[0]) || [])[2]; if (seen.has(id)) twice = true; seen.add(id); }
+    text[n] = read(n);
+    if (ratio(n) !== 1) needed = true;
+    for (const m of text[n].matchAll(/<(?:[\w.-]+:)?object\b[^>]*>/g)) { const id = (ID.exec(m[0]) || [])[2]; if (seen.has(id)) needed = true; seen.add(id); }
   }
-  if (!twice) return null;
-  const all = unzipSync(new Uint8Array(buffer)), number = (file, id) => (file === main || !text[file] ? id : `${names.indexOf(file)}_${id}`);
-  for (const n of names) all[n] = new TextEncoder().encode(text[n].replace(TAG, (tag, kind) => {
-    if (kind === 'object') return tag.replace(ID, (_, a, id) => a + number(n, id));
-    const file = (PATH.exec(tag) || [])[1] || n;
-    return tag.replace(REF, (_, a, id) => a + number(file, id));
-  }));
+  if (!needed) return null;
+  const all = unzipSync(new Uint8Array(buffer)), number = (file, id) => (file === main ? id : `${names.indexOf(file)}_${id}`);
+  for (const n of Object.keys(all)) if (names.includes(n) || n.toLowerCase() === '_rels/.rels') delete all[n];
+  const write = (t) => new TextEncoder().encode(t);
+  names.forEach((n, i) => {
+    const k = ratio(n), times = (v) => String(Number(v) * k);
+    if (k !== 1) text[n] = text[n].replace(VERTEX, (tag) => tag.replace(/(\s[xyz]\s*=\s*["'])([^"']*)/g, (_, a, v) => a + times(v)));
+    all[n === main ? '3D/3dmodel.model' : `3D/Objects/${i}.model`] = write(text[n].replace(TAG, (tag, kind) => {
+      if (kind === 'object') return tag.replace(ID, (_, a, id) => a + number(n, id));
+      if (k !== 1) tag = tag.replace(/(\stransform\s*=\s*["'])([^"']*)/, (_, a, v) => a + v.trim().split(/\s+/).map((x, j) => (j > 8 ? times(x) : x)).join(' '));
+      const file = byPath((PATH.exec(tag) || [])[1] || n) || n;
+      return tag.replace(REF, (_, a, id) => a + number(file, id));
+    }));
+    delete text[n];
+  });
+  all['_rels/.rels'] = write('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>');
   return zipSync(all, { level: 0 }).buffer;
 }
 // Remembers triangles of pos (nine numbers each) by their exact corners.
@@ -983,27 +1002,28 @@ function readMeshes(meshes, fileColours) {
       for (let i = 0; i + 2 < idx.length; i += 3) if (idx[i] < n && idx[i + 1] < n && idx[i + 2] < n) { idx[k++] = idx[i]; idx[k++] = idx[i + 1]; idx[k++] = idx[i + 2]; }
       if (k < idx.length) idx = idx.slice(0, k);
     }
-    // Colour of triangle t: its own, the material's, or none (3MF materials are real colours, except the loader's white
+    // Colour of triangle t at its corner k (they blend if they differ): its own, the material's, or none (3MF materials are real colours, except the loader's white
     // for "no material" and for textures, which are not shown).
     const mat = Array.isArray(o.material) ? o.material[0] : o.material, srgb = (k) => { k.convertLinearToSRGB(); return [k.r, k.g, k.b]; };
     const whole = fileColours && !ca && mat && mat.color && !mat.map && mat.name !== DEFAULT_MATERIAL_NAME ? srgb(mat.color.clone()) : null;
-    return { pos, nrm, idx, nt: Math.floor((idx ? idx.length : n) / 3), whole, colour: ca ? (t) => srgb(c.fromBufferAttribute(ca, idx ? idx[t * 3] : t * 3)) : () => whole, rest: fileColours && !!mat && mat.name === DEFAULT_MATERIAL_NAME };
+    return { pos, nrm, idx, nt: Math.floor((idx ? idx.length : n) / 3), whole, colour: ca ? (t, k) => srgb(c.fromBufferAttribute(ca, idx ? idx[t * 3 + k] : t * 3 + k)) : () => whole, rest: fileColours && !!mat && mat.name === DEFAULT_MATERIAL_NAME };
   };
   const list = meshes.map(read), one = list.length === 1 && !meshes[0].material.vertexColors;
   if (one) { const m = list[0]; return m.nrm ? { ...m, color: m.whole } : { ...creasedMesh(m.pos, m.idx), color: m.whole }; }
   // Put the meshes together. The loader's mesh for "triangles without a colour" holds all triangles of the object,
   // so the coloured ones must be left out of it.
-  const nt = list.reduce((a, m) => a + m.nt, 0), pos = new Float32Array(nt * 9), tri = new Uint16Array(nt), cols = [], byKey = new Map(), seen = list.some((m) => m.rest) ? triangleSet(pos) : null;
+  const nt = list.reduce((a, m) => a + m.nt, 0), pos = new Float32Array(nt * 9), corner = new Uint16Array(nt * 3), cols = [], byKey = new Map(), seen = list.some((m) => m.rest) ? triangleSet(pos) : null;
   const number = (k) => { const key = k ? k.map((x) => Math.round(x * 255)).join() : ''; let i = byKey.get(key); if (i === undefined) { i = cols.length < 65535 ? cols.push(k) - 1 : 0; byKey.set(key, i); } return i; };
   let t = 0;
   for (const m of [...list].sort((a, b) => a.rest - b.rest)) {
     for (let i = 0; i < m.nt; i++) {
       for (let k = 0; k < 3; k++) { const a = (m.idx ? m.idx[i * 3 + k] : i * 3 + k) * 3; pos[t * 9 + k * 3] = m.pos[a]; pos[t * 9 + k * 3 + 1] = m.pos[a + 1]; pos[t * 9 + k * 3 + 2] = m.pos[a + 2]; }
       if (seen) { if (!m.rest) seen.add(t); else if (seen.has(t)) continue; }
-      tri[t++] = number(m.colour(i));
+      for (let k = 0; k < 3; k++) corner[t * 3 + k] = number(m.colour(i, k));
+      t++;
     }
   }
-  const out = creasedMesh(pos.subarray(0, t * 9), null, cols.length > 1 ? tri : null);
+  const out = creasedMesh(pos.subarray(0, t * 9), null, cols.length > 1 ? corner : null);
   return cols.length > 1 ? { ...out, color: null, cols } : { ...out, color: cols[0] || null };
 }
 function requestEdges(part) {
@@ -2080,15 +2100,18 @@ function isolate() {
 }
 $('#btn-sidebar').addEventListener('click', () => {
   if (mqMobile.matches) { document.body.classList.toggle('drawer-open'); applySidebar(); return; }
-  settings.sidebar = !settings.sidebar; saveSettings(); applySidebar();
+  if (mqShort.matches) shortSide = !shortSide; else { settings.sidebar = !settings.sidebar; saveSettings(); }
+  applySidebar();
 });
 $('#drawer-bd').addEventListener('click', () => { document.body.classList.remove('drawer-open'); applySidebar(); });
 function applySidebar() {
-  document.body.classList.toggle('no-sidebar', !settings.sidebar);
-  const on = mqMobile.matches ? document.body.classList.contains('drawer-open') : settings.sidebar;
+  const open = mqShort.matches ? shortSide : settings.sidebar;
+  document.body.classList.toggle('no-sidebar', !open);
+  const on = mqMobile.matches ? document.body.classList.contains('drawer-open') : open;
   $('#btn-sidebar').setAttribute('aria-pressed', String(on));
 }
 mqMobile.addEventListener('change', () => { document.body.classList.remove('drawer-open'); applySidebar(); });
+mqShort.addEventListener('change', () => { shortSide = false; applySidebar(); });
 applySidebar();
 
 // Side panel width: drag its right edge (or use the arrow keys on it); double-click resets. Desktop layout only.

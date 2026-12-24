@@ -7,11 +7,11 @@
  * Curved surfaces get smooth shading, flat faces meeting at more than 30 degrees stay crisp (the angle also used for
  * edge lines). One averaged normal per vertex, as three.js makes them, turns every box into a blotchy pillow.
  *   pos     Float32Array of vertices; idx: Uint32Array, or null when every three vertices are a triangle
- *   triCol  colour number per triangle, or null
+ *   cornerCol  colour number per triangle corner, or null
  * Equal vertices are joined first. Returns { pos, nrm, idx, vcol }: a vertex is repeated where its triangles need
  * different normals or colours, and the triangles keep their order. vcol: colour number per vertex, or null.
  */
-export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI / 180)) {
+export function creasedMesh(pos, idx, cornerCol = null, cos = Math.cos(30 * Math.PI / 180)) {
   const nv = Math.floor(pos.length / 3), nc = Math.floor((idx ? idx.length : nv) / 3) * 3, nt = nc / 3;
   // Join equal vertices.
   let rep = new Int32Array(nv);
@@ -53,7 +53,7 @@ export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI
 
   // Finished vertices: which vertex of pos, normal, colour. Usually far fewer than corners, so these grow when needed.
   const oIdx = new Uint32Array(nc);
-  let size = Math.min(nc, 1024 + (nt >> 1)), src = new Int32Array(size), oNrm = new Float32Array(size * 3), oCol = triCol ? new Uint16Array(size) : null, n = 0;
+  let size = Math.min(nc, 1024 + (nt >> 1)), src = new Int32Array(size), oNrm = new Float32Array(size * 3), oCol = cornerCol ? new Uint16Array(size) : null, n = 0;
   const grow = () => { size = Math.min(nc, size * 2); const g = (x, l) => { const y = new x.constructor(l); y.set(x); return y; }; src = g(src, size); oNrm = g(oNrm, size * 3); if (oCol) oCol = g(oCol, size); };
   for (let v = 0; v < nv; v++) {
     const a = first[v], b = first[v + 1], from = n;
@@ -61,7 +61,7 @@ export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI
     // next, so each keeps its own (within 1 degree) and it still looks smooth. Averaging them would take too long.
     const many = b - a > 256;
     for (let i = a, end = many ? b * 2 - a : b; i < end; i++) { // many: zero-size triangles in a second round, as they have no direction
-      const t = (corners[i < b ? i : i - b + a] / 3) | 0, x = fn[t * 4], y = fn[t * 4 + 1], z = fn[t * 4 + 2], col = triCol ? triCol[t] : 0, flat = fn[t * 4 + 3] === 0;
+      const t = (corners[i < b ? i : i - b + a] / 3) | 0, x = fn[t * 4], y = fn[t * 4 + 1], z = fn[t * 4 + 2], col = cornerCol ? cornerCol[corners[i < b ? i : i - b + a]] : 0, flat = fn[t * 4 + 3] === 0;
       if (many && flat !== i >= b) continue;
       let nx = 0, ny = 0, nz = 0, use = -1;
       if (many) {

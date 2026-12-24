@@ -73,6 +73,9 @@ fn queue_files(state: &Mutex<OpenedFiles>, files: Vec<PathBuf>) -> bool {
 fn take_opened_files(state: State<'_, Mutex<OpenedFiles>>) -> Vec<OpenedFile> {
     let mut s = state.lock().unwrap();
     let ids = std::mem::take(&mut s.queue);
+    if !ids.is_empty() {
+        s.paths.retain(|id, _| ids.contains(id)); // files of an earlier batch that was cancelled
+    }
     ids.into_iter()
         .filter_map(|id| {
             s.paths.get(&id).map(|p| OpenedFile {

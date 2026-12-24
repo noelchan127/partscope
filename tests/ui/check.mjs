@@ -462,6 +462,11 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     check(two === 'Small 5,Large 10', `3MF: parts from several model files with the same number are all there (${two})`);
     await load(page, fx('texture.3mf')); const tex = await summary();
     check(tex.n === 1 && tex.size === 25.4 && tex.open === 0 && Math.abs(tex.vol - 16387.06) < 0.1 && !tex.color && !tex.cols, `3MF: textured triangles use the model colour, not white, and count once (${JSON.stringify(tex)})`);
+    const opens = async (f) => { const n = await page.evaluate(() => { document.getElementById('toast').className = ''; return window.__ocv.loadCount; }); await page.setInputFiles('#file', f); await page.waitForFunction((n) => (window.__ocv.loadCount > n || document.getElementById('toast').className.includes('err')) && document.getElementById('loading').hidden, n, { timeout: 60000 }); return page.evaluate((n) => window.__ocv.loadCount > n, n); };
+    const odd = await opens(fx('odd-paths.3mf')) && await page.evaluate(() => window.__ocv.parts.map((p) => `${p.name} ${+p.bbox.min.x.toFixed(2)}..${+p.bbox.max.x.toFixed(2)}`).join());
+    check(odd === 'Metric 0..10,Inch 100.8..126.2', `3MF: unusual paths open, and a part file in inches inside a millimetre package has the right size and place (${odd})`);
+    await load(page, fx('blend.3mf')); const blend = await page.evaluate(() => { const p = window.__ocv.parts[0], b = window.__ocv.batches[0].geometry.getAttribute('color'), seen = new Set(); let mixed = 0; for (let i = 0; i < p.idx.length; i += 3) { const c = [0, 1, 2].map((k) => p.vcol && p.vcol[p.idx[i + k]]); if (new Set(c).size > 1) mixed++; c.forEach((x) => seen.add(x)); } return [window.__ocv.parts.length, mixed, seen.size, !!b, window.__ocv.combinedProps().openEdges].join(); });
+    check(blend === '1,12,2,true,0', `3MF: triangles with a colour per corner blend them (${blend})`);
     // A damaged file: a triangle that points at a corner that does not exist is left out, the rest is shown.
     const badPly = path.join(os.tmpdir(), 'ocv-badindex.ply'); fs.writeFileSync(badPly, 'ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 3\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n10 0 0\n0 10 0\n0 0 10\n3 0 1 2\n3 0 1 99\n3 0 1 3\n');
     await load(page, badPly); const kept3 = await page.evaluate(() => { const p = window.__ocv.parts[0]; return [p.tris, p.nrm.every(isFinite), window.__ocv.combinedProps().area].join(); });
@@ -641,6 +646,12 @@ for (const [w, h] of [[667, 311], [740, 296], [844, 326], [932, 370]]) {
     const c = box('#empty .card'); if (c.top < v.top - 0.5 || c.bottom > v.bottom + 0.5) bad.push(`card ${Math.round(c.top - v.top)}..${Math.round(v.bottom - c.bottom)}`);
     for (const q of ['#btn-sidebar', '#btn-about', '#empty-open', '#tools > .tb', '#c']) { const b = box(q); if (b.left < 46.5 || (q !== '#tools > .tb' && b.right > W - 46.5) || b.bottom > H - 20.5) bad.push(`${q} ${Math.round(b.left)}..${Math.round(W - b.right)},${Math.round(H - b.bottom)}`); }
     return bad; });
+  if (w > 760) { // little room: the side panel starts closed, the button still opens it, and that is not remembered
+    const vis = () => page.evaluate(() => getComputedStyle(document.getElementById('side')).visibility + ' ' + document.getElementById('btn-sidebar').getAttribute('aria-pressed'));
+    const a = await vis(); await page.click('#btn-sidebar'); const b = await vis(), saved = await page.evaluate(() => JSON.parse(localStorage.getItem('ocv-settings') || '{}').sidebar); await page.click('#btn-sidebar');
+    await page.setViewportSize({ width: 1000, height: 800 }); await page.waitForTimeout(200); const c = await vis();
+    check([a, b, saved !== false, c].join() === 'hidden false,visible true,true,visible true', `${w}x${h}: the side panel starts closed on a phone on its side (${[a, b, saved, c]})`);
+  }
   check(!r.length, `${w}x${h} with a notch: the start card and buttons are fully visible ${JSON.stringify(r)}`);
   await ctx.close();
 }

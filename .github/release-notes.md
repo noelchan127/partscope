@@ -21,8 +21,9 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - **3MF files open at the right size.** The unit stated in the file (inch, centimetre, metre, …) is now used. Before, it was ignored, so sizes, volume and mass were wrong unless the file was in millimetres.
 - **Colours of single faces are shown** (STEP, IGES, 3MF). Before, only one colour per part was shown, and one coloured face could paint the whole part.
 - 3MF: an object with several colours is one part again, so its volume, mass and section are right. Colour groups are shown, objects without a colour (or with a picture on them, which is not shown) use the model colour instead of white, and flat faces are no longer shaded like pillows (also in PLY files).
-- 3MF packages made of several files (as Bambu Studio and OrcaSlicer can make) no longer show one part in place of another.
-- Phones on their side: the start card fits, and nothing is hidden behind the camera notch.
+- 3MF packages made of several files (as Bambu Studio and OrcaSlicer can make) no longer show one part in place of another, and each file's own unit is used.
+- 3MF files whose contents are stored under unusual names or folders open, and triangles with a different colour at each corner show the blend.
+- Phones on their side: the side panel starts closed so the model gets the whole screen (the panel button opens it), the start card fits, and nothing is hidden behind the camera notch.
 - Phones and narrow windows: the 3D view ends above the bottom toolbar. Before, part of the model could hide behind it, and Fit was a little off centre.
 - Windows: with the theme on System, the app follows Windows when it changes between light and dark, and after choosing Dark and then System. The window also stays responsive while a large file or one on a slow network drive is read.
 - Big assemblies: selecting, hiding and showing parts is faster (about 0.2 s less per click with 5,000 parts).
