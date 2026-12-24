@@ -721,7 +721,7 @@ async function loadSources(sources, opts = {}) {
   const failed = []; // files that could not be opened; the others still load
   try {
     for (const src of sources) {
-      const before = newParts.length;
+      const before = newParts.length, edgesBefore = pendingEdges.length;
       try {
       const e = ext(src.name);
       const kind = FORMATS[e];
@@ -750,7 +750,7 @@ async function loadSources(sources, opts = {}) {
       fileNodes.push(node);
       } catch (err) {
         if (err.message === 'cancelled' || !busy.current()) throw err;
-        newParts.length = before; // drop anything half-read from this file
+        newParts.length = before; pendingEdges.length = edgesBefore; // drop anything half-read from this file
         failed.push({ name: src.name, msg: err.message || String(err) });
       }
     }
@@ -924,7 +924,7 @@ function setModel(newParts, fileNodes, ms, tessMs, keepView) {
   if (!same) setSectionDefaults();
   rebuildBatches();
   renderTree();
-  document.body.classList.add('has-model');
+  document.body.classList.add('has-model'); modelButtons(true);
   document.body.classList.remove('drawer-open'); applySidebar();
   const nm = loadedFiles.map((f) => f.name).join(', ');
   document.title = `${nm} — Partscope v${APP_VERSION}`;
@@ -1189,7 +1189,7 @@ async function showAirPreview(on) {
   cancelHook = () => { cancelled = true; };
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-    const m = await airMesh(grid, () => cancelled, IS_ANDROID || mqMobile.matches ? 4e5 : 1.5e6); // phones: protect GPU memory
+    const m = cancelled ? null : await airMesh(grid, () => cancelled, IS_ANDROID || mqMobile.matches ? 4e5 : 1.5e6); // phones: protect GPU memory
     if (!m || id !== airBuildId || grid !== airGrid) { const cb = $('#air-show'); if (cb && !airPreview) cb.checked = false; return; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
@@ -1234,6 +1234,7 @@ async function runAir() {
   const t0 = performance.now();
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the spinner appear first
+    if (cancelled) { if (busy.current()) out.innerHTML = ''; return; }
     const props = combinedProps(list);
     clearAirPreview();
     const r = await enclosedAir(list, { res, seal, keepGrid: true }, (msg) => busy.show('Working out the air inside…', msg), () => cancelled);
@@ -1256,10 +1257,11 @@ async function runAir() {
     const cb = $('#air-show');
     if (cb) cb.addEventListener('change', () => showAirPreview(cb.checked));
   } catch (e) {
-    out.innerHTML = `<p class="warn">${esc(e && e.message ? e.message : String(e))}</p>`;
+    if (busy.current()) out.innerHTML = `<p class="warn">${esc(e && e.message ? e.message : String(e))}</p>`;
   } finally {
     airBusy = false;
     busy.done();
+    updateAirScope(); // if other parts were selected meanwhile, the result is not theirs: clear it
   }
 }
 $('#btn-air').addEventListener('click', () => setAirPanel($('#air-panel').hidden));
@@ -1683,39 +1685,36 @@ async function captureImage(o) {
   const bgColor = bgMode === 'white' ? '#ffffff' : cssVar('--vp-solid');
   // Save state
   const prev = { bg: scene.background, pr: renderer.getPixelRatio(), edge: edgeMat.color.clone(), hidden: hiddenLineMat.color.clone(), pts: ptsMat.size, hover: hoverPt.visible };
-  scene.background = bgMode === 'transparent' ? null : new THREE.Color(bgColor);
-  if (bgMode === 'white') { hiddenLineMat.color.set('#ffffff'); if (displayMode() !== 'shaded-edges') edgeMat.color.set('#1c2025'); }
-  hoverPt.visible = false;
-  ptsMat.size = prev.pts * k;
-  updateCut();
   const cutLineColor = cutLineMat.color.clone();
-  if (displayMode() !== 'shaded') cutLineMat.color.copy(edgeMat.color);
-  const thin = k > 1.01 ? [edgeLines, cutLinesObj].filter((l) => l && l.visible) : []; // drawn thicker, to suit the size
-  const fat = thin.map((l) => {
-    const m = new LineMaterial({ color: l.material.color, linewidth: Math.max(1, k * 1.05), clippingPlanes: l.material.clippingPlanes });
-    m.resolution.set(W, H);
-    const f = new LineSegments2(new LineSegmentsGeometry().setPositions(l.geometry.attributes.position.array), m);
-    f.frustumCulled = false; f.renderOrder = l.renderOrder;
-    l.visible = false;
-    modelRoot.add(f);
-    return f;
-  });
-  let fatMeasure = null;
-  const measureObjs = [];
+  const thin = [], fat = [], measureObjs = []; // thin lines hidden while thicker ones, to suit the size, take their place
+  let fatMeasure = null, blob;
   const prevOverlay = overlayRoot.visible;
-  if (!o.measures || !measurements.length) overlayRoot.visible = false; // leave out measurement lines and points
-  else if (k > 1.01) {
-    const arr = [];
-    for (const m of measurements) { arr.push(m.a.x, m.a.y, m.a.z, m.b.x, m.b.y, m.b.z); const ln = m.grp.children[0]; measureObjs.push(ln); ln.visible = false; }
-    const mm = new LineMaterial({ color: 0xff3b6b, linewidth: k * 1.2, depthTest: false, transparent: true });
-    mm.resolution.set(W, H);
-    fatMeasure = new LineSegments2(new LineSegmentsGeometry().setPositions(arr), mm);
-    fatMeasure.renderOrder = 9; fatMeasure.frustumCulled = false;
-    overlayRoot.add(fatMeasure);
-  }
-  let blob;
-  capturing = true;
-  try {
+  try { // from here on the view is changed; whatever goes wrong (e.g. no memory for the thick lines), it is put back
+    scene.background = bgMode === 'transparent' ? null : new THREE.Color(bgColor);
+    if (bgMode === 'white') { hiddenLineMat.color.set('#ffffff'); if (displayMode() !== 'shaded-edges') edgeMat.color.set('#1c2025'); }
+    hoverPt.visible = false;
+    ptsMat.size = prev.pts * k;
+    updateCut();
+    if (displayMode() !== 'shaded') cutLineMat.color.copy(edgeMat.color);
+    for (const l of k > 1.01 ? [edgeLines, cutLinesObj].filter((l) => l && l.visible) : []) {
+      const m = new LineMaterial({ color: l.material.color, linewidth: Math.max(1, k * 1.05), clippingPlanes: l.material.clippingPlanes });
+      m.resolution.set(W, H);
+      const f = new LineSegments2(new LineSegmentsGeometry().setPositions(l.geometry.attributes.position.array), m);
+      f.frustumCulled = false; f.renderOrder = l.renderOrder;
+      l.visible = false; thin.push(l);
+      modelRoot.add(f); fat.push(f);
+    }
+    if (!o.measures || !measurements.length) overlayRoot.visible = false; // leave out measurement lines and points
+    else if (k > 1.01) {
+      const arr = [];
+      for (const m of measurements) { arr.push(m.a.x, m.a.y, m.a.z, m.b.x, m.b.y, m.b.z); const ln = m.grp.children[0]; measureObjs.push(ln); ln.visible = false; }
+      const mm = new LineMaterial({ color: 0xff3b6b, linewidth: k * 1.2, depthTest: false, transparent: true });
+      mm.resolution.set(W, H);
+      fatMeasure = new LineSegments2(new LineSegmentsGeometry().setPositions(arr), mm);
+      fatMeasure.renderOrder = 9; fatMeasure.frustumCulled = false;
+      overlayRoot.add(fatMeasure);
+    }
+    capturing = true;
     renderer.setPixelRatio(1);
     renderer.setSize(W, H, false);
     updateClipRange();
@@ -1795,44 +1794,37 @@ document.addEventListener('fullscreenchange', () => onFs());
 document.addEventListener('webkitfullscreenchange', () => onFs());
 
 // ---------------------------------------------------------------- files handed over by the Windows / Android app, or an installed web app
-function openSources(list) {
-  const ok = list.filter((f) => FORMATS[ext(f.name)]);
+async function openHandedOver(list, read) {
+  const ok = list.filter((f) => FORMATS[ext(f.name)]); // refuse the others before reading them
   if (!ok.length) { if (list.length) toast(`Unsupported file type: ${list.map((f) => f.name).join(', ')}`, true); return; }
-  loadSources(ok);
+  const busy = startBusy('Opening ' + ok.map((f) => f.name).join(', '));
+  const ctl = new AbortController();
+  cancelHook = () => { ctl.abort(); busy.done(); }; // reading can take long, e.g. a file kept in the cloud
+  const sources = [], unreadable = [];
+  for (const f of ok) {
+    try {
+      const buf = await read(f, ctl.signal);
+      sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
+    } catch (e) { unreadable.push(f.name); }
+    if (ctl.signal.aborted || !busy.current()) return; // cancelled, or another file was opened meanwhile
+  }
+  busy.done();
+  if (sources.length && await loadSources(sources) === null) return;
+  if (unreadable.length) toast(`Could not read ${unreadable.join(', ')}. The file may have been moved or deleted, or be too large for this device.`, true);
 }
 async function pullAndroidFiles() {
   let list = [];
   try { list = JSON.parse(ANDROID_HOST.takeOpenedFiles() || '[]'); } catch (e) { return; }
-  if (!list.length) return;
-  const busy = startBusy('Opening ' + list.map((f) => f.name).join(', '));
-  try {
-    const sources = [];
-    for (const f of list) {
-      const res = await fetch(f.url);
-      if (!res.ok) throw new Error(`${f.name} could not be read`);
-      const buf = await res.arrayBuffer();
-      sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
-    }
-    if (!busy.current()) return; // another file was opened meanwhile
-    busy.done();
-    openSources(sources);
-  } catch (e) { busy.done(); toast('Could not open the file: ' + e.message, true); }
+  await openHandedOver(list, async (f, signal) => {
+    const res = await fetch(f.url, { signal });
+    if (!res.ok) throw new Error('not readable');
+    return res.arrayBuffer();
+  });
 }
 async function pullTauriFiles() {
   let list = [];
   try { list = await TAURI.core.invoke('take_opened_files'); } catch (e) { return; }
-  if (!list.length) return;
-  const busy = startBusy('Opening ' + list.map((f) => f.name).join(', '));
-  try {
-    const sources = [];
-    for (const f of list) {
-      const buf = await TAURI.core.invoke('read_opened_file', { id: f.id });
-      sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
-    }
-    if (!busy.current()) return; // another file was opened meanwhile
-    busy.done();
-    openSources(sources);
-  } catch (e) { busy.done(); toast('Could not open the file: ' + (e.message || e), true); }
+  await openHandedOver(list, (f) => TAURI.core.invoke('read_opened_file', { id: f.id }));
 }
 window.__ocvHostEvent = (type, arg) => {
   if (type === 'open') pullAndroidFiles();
@@ -1927,6 +1919,10 @@ $('#color-reset').addEventListener('click', () => {
   rebuildBatches(); refreshColorPop();
 });
 $('#color-menu').addEventListener('toggle', (e) => { if (e.target.open) refreshColorPop(); });
+
+// Greyed-out buttons can't be reached with the keyboard either.
+function modelButtons(on) { $$('.needs-model').forEach((el) => { el.inert = !on; }); }
+modelButtons(false);
 
 // Menus
 function closeMenus() { $$('.menu[open]').forEach((m) => m.removeAttribute('open')); }
@@ -2055,8 +2051,9 @@ window.addEventListener('keydown', (e) => {
     e: () => { const order = ['shaded-edges', 'shaded', 'hidden', 'xray', 'wire']; displaySel.value = order[(order.indexOf(displayMode()) + 1) % order.length]; displaySel.dispatchEvent(new Event('change')); },
     h: () => { const l = parts.filter((p) => selection.has(p.id)); if (l.length) setVisible(l, false); },
     H: () => setVisible(parts, true), i: isolate, t: () => $('#btn-theme').click(),
-    Escape: () => { if (!$('#loading').hidden && cancelHook) cancelHook(); else if (TAURI && hostFullscreen) setHostFullscreen(false); else if (!$('#air-panel').hidden) setAirPanel(false); else if (measuring && measureStart) cancelMeasureStart(); else if (measuring) setMeasuring(false); else if (selection.size) selectParts([], false); },
+    Escape: () => { const menu = $('.menu[open]'); if (!overlay.hidden) { if (cancelHook) cancelHook(); } else if (menu) { if (menu.contains(document.activeElement)) menu.querySelector('summary').focus(); closeMenus(); } else if (TAURI && hostFullscreen) setHostFullscreen(false); else if (!$('#air-panel').hidden) setAirPanel(false); else if (measuring && measureStart) cancelMeasureStart(); else if (measuring) setMeasuring(false); else if (selection.size) selectParts([], false); },
   };
+  if (!overlay.hidden && !['Escape', 'o', 'O', 't', 'T', 'F'].includes(k)) return; // a file is being opened or a calculation runs
   const fn = k === 'H' ? map.H : k === 'F' ? toggleFullscreen : (map[k] || map[k.toLowerCase()]);
   if (fn) { fn(); e.preventDefault(); }
 });

@@ -20,6 +20,34 @@ echo "- media id for $NAME: ${ID:-not found}" >> "$R"
 adb shell am start -W -a android.intent.action.VIEW -d "content://media/external/file/$ID" -t application/octet-stream --grant-read-uri-permission -n $PKG/.MainActivity >/dev/null
 sleep 40
 adb exec-out screencap -p > "$OUT/android-opened.png"
+# The test model is mostly bright green; the start screen has none. A quiet failure to open it shows only in the picture.
+green() { python3 - "$1" <<'PY'
+import sys, zlib, struct
+d = open(sys.argv[1], 'rb').read(); p = 8; z = b''
+while p < len(d):
+    n, t = struct.unpack('>I4s', d[p:p + 8]); b = d[p + 8:p + 8 + n]; p += n + 12
+    if t == b'IHDR': w, h, bits, kind, _, _, lace = struct.unpack('>IIBBBBB', b)
+    elif t == b'IDAT': z += b
+c = {2: 3, 6: 4}[kind]; assert bits == 8 and not lace
+r = zlib.decompress(z); s = w * c; prev = bytearray(s); hits = 0
+for y in range(h):
+    f = r[y * (s + 1)]; row = bytearray(r[y * (s + 1) + 1:(y + 1) * (s + 1)])
+    for i in range(s):
+        a = row[i - c] if i >= c else 0; u = prev[i]; q = prev[i - c] if i >= c else 0
+        if f == 1: v = a
+        elif f == 2: v = u
+        elif f == 3: v = (a + u) // 2
+        elif f == 4:
+            e = a + u - q; pa, pb, pc = abs(e - a), abs(e - u), abs(e - q); v = a if pa <= pb and pa <= pc else u if pb <= pc else q
+        else: v = 0
+        row[i] = (row[i] + v) & 255
+    hits += sum(1 for x in range(0, s, c) if row[x + 1] > 150 and row[x + 1] > row[x + 2] + 90)
+    prev = row
+print(round(1000 * hits / (w * h)))
+PY
+}
+BEFORE=$(green "$OUT/android-launch.png"); AFTER=$(green "$OUT/android-opened.png")
+[ -n "$BEFORE" ] && [ -n "$AFTER" ] && [ "$BEFORE" -lt 5 ] && [ "$AFTER" -gt 40 ] && echo "- model on screen: ok ($BEFORE -> $AFTER per mille green)" >> "$R" || echo "- model on screen: FAILED ($BEFORE -> $AFTER per mille green)" >> "$R"
 # The page's process is ended by Android when memory runs out: the app must restart the viewer, not close.
 adb root >/dev/null 2>&1; sleep 5; adb wait-for-device
 APP=$(adb shell pidof $PKG | tr -d '\r')
@@ -34,6 +62,7 @@ else echo "- viewer process kill: SKIPPED (app '$APP', viewer '$REND')" >> "$R";
 if [ -n "${OCV_LOG_SHOTS:-}" ]; then for f in android-launch android-opened android-restarted; do echo "SHOT $f $(base64 -w0 "$OUT/$f.png")"; done; fi
 adb logcat -d | grep -iE "chromium|CONSOLE|AndroidRuntime|FATAL|$PKG" | tail -200 > "$OUT/logcat.txt"
 echo "- crash lines in log: $(grep -c 'FATAL EXCEPTION' "$OUT/logcat.txt")" >> "$R"
+grep -E 'CONSOLE.*Uncaught' "$OUT/logcat.txt" | head -3 | sed 's/^/- page error, FAILED: /' >> "$R"
 cat "$R"
 # Fail the job, not just the report, when something went wrong.
 if grep -qE 'FAILED|APP CLOSED|not found|NOT RUNNING|SKIPPED' "$R" || grep -q "Process: $PKG," "$OUT/logcat.txt"; then

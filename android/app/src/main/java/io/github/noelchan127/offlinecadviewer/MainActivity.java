@@ -37,6 +37,7 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
 import androidx.core.content.FileProvider;
+import androidx.core.content.IntentCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -134,9 +135,12 @@ public class MainActivity extends ComponentActivity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
-                if (HOST.equals(u.getHost())) return loader.shouldInterceptRequest(u);
+                if ("https".equals(u.getScheme()) && HOST.equals(u.getHost())) {
+                    WebResourceResponse r = loader.shouldInterceptRequest(u);
+                    if (r != null) return r;
+                }
                 if ("blob".equals(u.getScheme()) || "data".equals(u.getScheme())) return null;
-                // Anything else would be the network: refuse it.
+                // Anything else would be the network, or is not part of the app: refuse it.
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Offline", null, new ByteArrayInputStream(new byte[0]));
             }
 
@@ -223,10 +227,10 @@ public class MainActivity extends ComponentActivity {
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             uris.add(intent.getData());
         } else if (Intent.ACTION_SEND.equals(action)) {
-            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            Uri u = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class);
             if (u != null) uris.add(u);
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            ArrayList<Uri> list = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri.class);
             if (list != null) uris.addAll(list);
         }
         return queueFiles(uris);

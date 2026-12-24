@@ -17,19 +17,15 @@ Partscope (formerly Offline CAD Viewer) is a fast offline viewer for 3D CAD file
 
 The Windows app is not code-signed, so Windows may show "Windows protected your PC" the first time: choose **More info → Run anyway**.
 
-### Changes in v1.2.0
-- **Section view redone.** The cut is now a true flat face with a line around each part. Before, the inside walls behind the cut were coloured instead, which flickered or left grey patches where parts touch each other. The cut also shows in X-ray (see-through, also together with the 3D view of the air inside) and as an outline in Edges only.
-- **Measuring and selecting work on the cut face.** Points land on the cut and snap to its corners. Before, clicks went through the cut to a wall behind it, so distances measured on a section could be wrong.
-- Changing the STEP detail keeps hidden parts, part colours, the selection and the section position.
-- Android: if a very large model uses up the phone's memory, the viewer restarts with a message instead of the app closing, and files chosen meanwhile still open.
-- Fixed: the model could turn dark, or the view stay empty, after the graphics driver restarted or a phone app came back from the background.
-- Fixed: mirrored copies in 3MF files were inside out (lit wrongly).
-- Fixed: PLY files without any faces that can be shown (point clouds, or only faces with 5 or more sides) were drawn as random triangles; there is now a message.
-- Fixed: nothing happened when a file could not be read (moved, deleted or too large); there is now a message.
-- Fixed: opening a second file while a damaged one was still loading could hide the progress box.
-- Fixed: in Ortho, zoomed in on a small part, clicks could miss what is on screen and pick something behind it.
-- Fixed: cancelling a STEP detail change left the setting on the new detail while the model still had the old one. Changing it twice quickly no longer waits for the first one.
-- Fixed: opening a file while the air inside was being calculated could hide the progress box.
-
 ### For the next release
+- Section view and Measure can be used together: their panels are now one below the other. Before, the Measure panel covered the section controls.
+- The axis letters in the corner are clear white again, without heavy dark outlines.
+- Air inside: selecting other parts while it was being worked out could show the result under the wrong parts.
+- Phones: the display style name is centred in its box.
+- Android and Windows: Cancel works while a file opened from another app is still being read (e.g. from cloud storage), and one unreadable file no longer stops the others from opening.
+- Escape closes an open menu, and shortcuts no longer change the view or hide parts behind the progress box.
+- Fixed: if a high-resolution screenshot failed, for example because memory ran out, the view could stay changed.
+- Greyed-out buttons can no longer be reached with the keyboard before a file is open.
+- Android: a malformed "Share" from another app can no longer close the app.
+- Android libraries: AndroidX Core 1.16.0 → 1.20.0.
 - Build tools: Gradle 8.14.3 → 9.9.4, Android Gradle Plugin 8.13.2 → 9.5.3.

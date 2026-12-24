@@ -111,7 +111,10 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
   const { ctx, page, errors, net } = await openPage({ viewport: { width: w, height: h } });
   check((await toolbarOk(page)).length === 0, `${w}px: all toolbar buttons on screen ${JSON.stringify(await toolbarOk(page))}`);
   if (w >= 1400) check(await page.isVisible('#btn-open .lbl'), `${w}px: toolbar labels shown`);
+  const reach = () => page.evaluate(() => [...document.querySelectorAll('.needs-model')].filter((e) => !e.closest('[inert]')).length);
+  check((await reach()) === 0, `${w}px: greyed-out buttons can't be reached with the keyboard before a file is open`);
   await load(page, stepFile);
+  check((await reach()) > 4, `${w}px: they can be reached once a file is open`);
   for (const [name, sel] of [['Views', 'summary[title="Standard views"]'], ['Colour', '#color-menu summary'], ['Settings', 'summary[title=Settings]']]) {
     check(await menuClickable(page, sel), `${w}px: ${name} menu opens and can be clicked`);
   }
@@ -425,6 +428,41 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     // Mirrored copies used to be inside out: lit from the wrong side, and all orange in a section view.
     await load(page, new URL('./fixtures/mirrored.3mf', import.meta.url).pathname);
     check(await page.evaluate(() => { const o = window.__ocv; o.combinedProps(); return o.parts.length === 2 && o.parts.every((p) => Math.abs(p.mp.vol - 1000) < 0.01); }), 'a mirrored 3MF copy is not turned inside out');
+    // Section and Measure are used together (measuring on the cut): neither panel may cover the other.
+    await load(page, ENCLOSURE);
+    await page.keyboard.press('s'); await page.keyboard.press('m');
+    const covered = () => page.evaluate(() => ['#sec-slider', '#sec-flip', '[data-sec-axis=x]', '#section-close', '#measure-clear', '#measure-close'].filter((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(h && (e === h || e.contains(h))); }));
+    check((await covered()).length === 0, `Section and Measure panels do not cover each other (covered: ${JSON.stringify(await covered())})`);
+    const gap = await page.evaluate(() => { const a = document.getElementById('section-panel').getBoundingClientRect(), b = document.getElementById('measure-panel').getBoundingClientRect(), h = document.elementFromPoint(a.left + a.width / 2, b.bottom + 40); return h && h.id; });
+    check(gap === 'c', `the model stays clickable below the panels (${gap})`);
+    await page.keyboard.press('m'); await page.keyboard.press('s');
+    // The axis letters and dots have no outline of their own, so the outline on the dot under the pointer shows.
+    const gz = await page.evaluate(() => ['circle', 'text'].map((t) => getComputedStyle(document.querySelector('#gizmo ' + t)).stroke).join());
+    check(gz === 'none,none', `axis letters and dots are drawn without an outline (${gz})`);
+    // Escape closes an open menu first, and leaves the selection alone.
+    await page.evaluate(() => window.__ocv.selectParts([window.__ocv.parts[0]], false));
+    await page.click('summary[title="Standard views"]'); await page.keyboard.press('Escape');
+    const esc = await page.evaluate(() => [document.querySelectorAll('.menu[open]').length, window.__ocv.selection.size].join());
+    check(esc === '0,1', `Escape closes an open menu, not the selection (${esc})`);
+    await page.evaluate(() => window.__ocv.selectParts([], false));
+    // Behind the progress box, shortcuts that change the view or the model do nothing.
+    const busyKeys = await page.evaluate(async () => { const o = window.__ocv, key = (k) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      o.selectParts([o.parts[1]], false); const a = o.runAir(); key('s'); key('m'); key('h');
+      const r = [document.getElementById('section-panel').hidden, document.getElementById('measure-panel').hidden, o.parts[1].visible].join(); key('Escape'); await a; o.setSection(false); o.setMeasuring(false); o.setVisible(o.parts, true); o.selectParts([], false); return r; });
+    check(busyKeys === 'true,true,true', `shortcuts wait while the progress box is up (${busyKeys})`);
+    // Selecting other parts while the air is worked out: the result is for the old parts, so it must not be shown.
+    await page.click('#btn-air');
+    const stale = await page.evaluate(async () => { const o = window.__ocv; const a = o.runAir(); await new Promise((r) => setTimeout(r, 30)); o.selectParts([o.parts[2]], false); await a; const t = document.getElementById('air-result').textContent, sc = document.getElementById('air-scope').textContent; o.selectParts([], false); return [t.length, /whole model by/.test(sc)].join(); });
+    check(stale.startsWith('0,'), `an air result for parts no longer selected is not shown (${stale})`);
+    await page.click('#air-close');
+    // A screenshot that fails part-way (e.g. out of memory for the thick lines) must leave the view as it was.
+    const failShot = await page.evaluate(async () => { const o = window.__ocv; let root = o.batches[0]; while (root.parent) root = root.parent;
+      const state = () => { const l = []; root.traverse((x) => l.push(x.visible)); return [l.length, l.filter(Boolean).length, root.background ? root.background.getHexString() : 'none'].join('/'); };
+      const was = state(), real = Float32Array.prototype.constructor, F = window.Float32Array; let msg = '';
+      window.Float32Array = new Proxy(F, { construct() { throw new RangeError('Array buffer allocation failed'); } });
+      try { await o.captureImage({ scale: 2, format: 'png', bg: 'white', measures: false }); } catch (e) { msg = e.message; } finally { window.Float32Array = F; }
+      return [msg.includes('allocation'), state() === was, was, state()].join(' '); });
+    check(failShot.startsWith('true true'), `a failed screenshot leaves the view unchanged (${failShot})`);
     // Volume, mass and enclosed air on a test enclosure with known answers (exact values from Open CASCADE):
     // body 120x80x50 with 3 mm walls + 5 mm lid, a 20x20x10 block and a D16x30 cylinder inside.
     await load(page, ENCLOSURE);
@@ -482,6 +520,17 @@ for (const name of ['Galaxy S9+', 'iPhone 13', 'Pixel 7']) {
   check(await menuClickable(page, 'summary[title=Settings]'), `${name}: Settings opens and can be clicked`);
   const sel = await page.evaluate(() => { const s = document.getElementById('display'); const cs = getComputedStyle(s); return parseFloat(cs.paddingRight) >= 20; });
   check(sel, `${name}: display-style menu leaves room for its arrow`);
+  // the style name used to sit at the top edge of its box
+  await page.locator('#display').scrollIntoViewIfNeeded();
+  const shot = (await page.locator('#display').screenshot()).toString('base64');
+  const mid = await page.evaluate(async (b64) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+    const W = Math.round(im.width * 0.75), x0 = Math.round(im.width * 0.06), y0 = Math.round(im.height * 0.08), d = x.getImageData(0, 0, im.width, im.height).data, bg = d[(Math.round(im.height / 2) * im.width + x0) * 4]; let a = 1e9, b = 0;
+    for (let y = y0; y < im.height - y0; y++) for (let q = x0; q < W; q++) if (Math.abs(d[(y * im.width + q) * 4] - bg) > 90) { a = Math.min(a, y); b = y; } return +((a + b) / 2 / im.height).toFixed(2); }, shot).catch((e) => String(e));
+  check(Math.abs(mid - 0.5) < 0.08, `${name}: display-style text is centred in its box (middle of the text at ${mid} of its height)`);
+  await page.evaluate(() => { window.__ocv.setSection(true); window.__ocv.setMeasuring(true); });
+  const stack = await page.evaluate(() => { const [a, b, t] = ['section-panel', 'measure-panel', 'tools'].map((i) => document.getElementById(i).getBoundingClientRect()); return [b.top >= a.bottom, b.bottom <= t.top + 1, a.width / innerWidth > 0.9].join(); });
+  check(stack === 'true,true,true', `${name}: Section and Measure panels stack above the toolbar (${stack})`);
+  await page.evaluate(() => { window.__ocv.setMeasuring(false); window.__ocv.setSection(false); });
   // Air inside panel spans the phone width, and Back closes it (it used to stay narrow and ignore Back)
   await page.evaluate(() => document.getElementById('btn-air').click());
   const pw = await page.evaluate(() => document.getElementById('air-panel').getBoundingClientRect().width / innerWidth);
@@ -495,6 +544,36 @@ for (const name of ['Galaxy S9+', 'iPhone 13', 'Pixel 7']) {
   await page.evaluate(() => window.__ocvBack());
   check(await page.isHidden('#air-panel'), `${name}: Back closes the Air inside panel`);
   check(errors.length === 0, `${name}: no page errors ${JSON.stringify(errors)}`);
+  await ctx.close();
+}
+
+// Files handed over by the Android app (the page's side of it, with a stand-in for the app).
+{
+  const ctx = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript((good) => {
+    window.__queue = []; window.__reads = [];
+    window.OcvAndroid = { takeOpenedFiles: () => { const q = JSON.stringify(window.__queue); window.__queue = []; return q; }, isFullscreen: () => false, setFullscreen() {}, setBarsDark() {}, haptic() {} };
+    const real = window.fetch;
+    window.fetch = (u, o) => { if (!String(u).startsWith('test:')) return real(u, o); window.__reads.push(u);
+      if (u === 'test:slow') return new Promise((res, rej) => { if (o && o.signal) o.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))); });
+      return Promise.resolve(u === 'test:gone' ? new Response('', { status: 404 }) : new Response(good)); };
+  }, fs.readFileSync(ENCLOSURE, 'latin1'));
+  await page.goto(url); await page.waitForTimeout(500);
+  const hand = (files) => page.evaluate((f) => { document.getElementById('toast').className = ''; window.__reads = []; window.__queue = f; window.__ocvHostEvent('open'); }, files);
+  const st = () => page.evaluate(() => ({ open: window.__ocv.loadCount, busy: !document.getElementById('loading').hidden, toast: document.getElementById('toast').className.includes('show') ? document.getElementById('toast').textContent : '', reads: window.__reads.join() }));
+  await hand([{ name: 'cloud.stp', url: 'test:slow' }]); await page.waitForTimeout(100);
+  const s0 = await st(); await page.evaluate(() => document.getElementById('btn-cancel').click()); await page.waitForTimeout(100); const s1 = await st();
+  check(s0.busy && !s1.busy && !s1.toast, `Android: Cancel works while a file is still being fetched (${JSON.stringify(s1)})`);
+  await hand([{ name: 'photo.jpg', url: 'test:big' }]); await page.waitForTimeout(200); const s2 = await st();
+  check(s2.reads === '' && s2.toast.includes('Unsupported') && !s2.busy, `Android: an unsupported file is refused without reading it (${JSON.stringify(s2)})`);
+  await hand([{ name: 'cloud.stp', url: 'test:slow' }]); await page.waitForTimeout(50);
+  await hand([{ name: 'gone.stp', url: 'test:gone' }, { name: 'good.stp', url: 'test:good' }]);
+  await page.waitForFunction(() => window.__ocv.loadCount === 1 && document.getElementById('loading').hidden, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(100); const s3 = await st();
+  check(s3.open === 1 && s3.toast.includes('gone.stp') && !s3.busy, `Android: a newer file takes over, and one unreadable file does not stop the others (${JSON.stringify(s3)})`);
+  check(errors.length === 0, `Android hand-over: no page errors ${JSON.stringify(errors)}`);
   await ctx.close();
 }
 
