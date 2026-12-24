@@ -56,6 +56,7 @@ self.onmessage = async (ev) => {
           const k = number(toColor(f.color) || own);
           for (let t = f.first; t <= f.last && t < ntri; t++) { triFace[t] = i; for (let j = t * 3; j < t * 3 + 3; j++) vcol[idx[j]] = k; } // faces share no vertices
         });
+        for (let t = 0; t < ntri; t++) if (triFace[t] < 0) { const k = number(own); for (let j = t * 3; j < t * 3 + 3; j++) vcol[idx[j]] = k; } // no face: the part's own colour
         const mixed = cols.length > 1;
         const edges = computeEdges(pos, idx, m.brep_faces && m.brep_faces.length ? triFace : null, Math.cos(30 * Math.PI / 180));
         meshes.push({ name: m.name || '', color: mixed ? own : cols[0] || own, cols: mixed ? cols : null, vcol: mixed ? vcol : null, pos, nrm, idx, edges });

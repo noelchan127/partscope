@@ -12,11 +12,13 @@
  * different normals or colours, and the triangles keep their order. vcol: colour number per vertex, or null.
  */
 export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI / 180)) {
-  const nv = pos.length / 3, nc = Math.floor((idx ? idx.length : nv) / 3) * 3, nt = nc / 3;
+  const nv = Math.floor(pos.length / 3), nc = Math.floor((idx ? idx.length : nv) / 3) * 3, nt = nc / 3;
   // Join equal vertices.
-  const bits = new Int32Array(pos.buffer, pos.byteOffset, pos.length), rep = new Int32Array(nv);
+  let rep = new Int32Array(nv);
+  const bits = new Int32Array(pos.buffer, pos.byteOffset, pos.length);
   let cap = 16; while (cap < nv * 1.5) cap *= 2;
-  const mask = cap - 1, table = new Int32Array(cap).fill(-1);
+  let table = new Int32Array(cap).fill(-1);
+  const mask = cap - 1;
   for (let i = 0; i < nv; i++) {
     const x = pos[i * 3] === 0 ? 0 : bits[i * 3], y = pos[i * 3 + 1] === 0 ? 0 : bits[i * 3 + 1], z = pos[i * 3 + 2] === 0 ? 0 : bits[i * 3 + 2]; // -0 is 0
     let h = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
@@ -29,9 +31,10 @@ export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI
       h = (h + 1) & mask;
     }
   }
+  table = null; // the scratch arrays are big: let go of each as soon as it is done with
   const vert = (c) => rep[idx ? idx[c] : c];
   // Triangle normals: direction, and length = twice the area (bigger triangles count for more).
-  const fn = new Float64Array(nt * 4);
+  let fn = new Float32Array(nt * 4);
   for (let t = 0; t < nt; t++) {
     const a = vert(t * 3) * 3, b = vert(t * 3 + 1) * 3, c = vert(t * 3 + 2) * 3;
     const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], wx = pos[c] - pos[a], wy = pos[c + 1] - pos[a + 1], wz = pos[c + 2] - pos[a + 2];
@@ -42,20 +45,27 @@ export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI
   const first = new Int32Array(nv + 1);
   for (let c = 0; c < nc; c++) first[vert(c) + 1]++;
   for (let v = 0; v < nv; v++) first[v + 1] += first[v];
-  const at = first.slice(0, nv), corners = new Int32Array(nc);
+  let at = first.slice(0, nv);
+  const corners = new Int32Array(nc);
   for (let c = 0; c < nc; c++) corners[at[vert(c)]++] = c;
 
-  const oPos = new Float32Array(nc * 3), oNrm = new Float32Array(nc * 3), oIdx = new Uint32Array(nc), oCol = triCol ? new Uint16Array(nc) : null;
-  let n = 0;
+  at = rep = null;
+
+  // Finished vertices: which vertex of pos, normal, colour. Usually far fewer than corners, so these grow when needed.
+  const oIdx = new Uint32Array(nc);
+  let size = Math.min(nc, 1024 + (nt >> 1)), src = new Int32Array(size), oNrm = new Float32Array(size * 3), oCol = triCol ? new Uint16Array(size) : null, n = 0;
+  const grow = () => { size = Math.min(nc, size * 2); const g = (x, l) => { const y = new x.constructor(l); y.set(x); return y; }; src = g(src, size); oNrm = g(oNrm, size * 3); if (oCol) oCol = g(oCol, size); };
   for (let v = 0; v < nv; v++) {
     const a = first[v], b = first[v + 1], from = n;
-    const many = b - a > 64; // e.g. the tip of a finely divided cone: compare with the normals found so far only
+    // Very many triangles (the tip of a finely divided cone): their directions differ by next to nothing from one to the
+    // next, so each keeps its own (within 1 degree) and it still looks smooth. Averaging them would take too long.
+    const many = b - a > 256;
     for (let i = a, end = many ? b * 2 - a : b; i < end; i++) { // many: zero-size triangles in a second round, as they have no direction
       const t = (corners[i < b ? i : i - b + a] / 3) | 0, x = fn[t * 4], y = fn[t * 4 + 1], z = fn[t * 4 + 2], col = triCol ? triCol[t] : 0, flat = fn[t * 4 + 3] === 0;
       if (many && flat !== i >= b) continue;
       let nx = 0, ny = 0, nz = 0, use = -1;
       if (many) {
-        for (let k = from; k < n; k++) if ((!oCol || oCol[k] === col) && (flat || oNrm[k * 3] * x + oNrm[k * 3 + 1] * y + oNrm[k * 3 + 2] * z > cos)) { use = k; break; }
+        for (let k = from; k < n; k++) if ((!oCol || oCol[k] === col) && (flat || oNrm[k * 3] * x + oNrm[k * 3 + 1] * y + oNrm[k * 3 + 2] * z > 0.99985)) { use = k; break; }
         nx = x; ny = y; nz = flat ? 1 : z;
       } else {
         for (let j = a; j < b; j++) {
@@ -67,13 +77,17 @@ export function creasedMesh(pos, idx, triCol = null, cos = Math.cos(30 * Math.PI
         for (let k = from; k < n; k++) if ((!oCol || oCol[k] === col) && oNrm[k * 3] * nx + oNrm[k * 3 + 1] * ny + oNrm[k * 3 + 2] * nz > 0.99999) { use = k; break; }
       }
       if (use < 0) {
+        if (n === size) grow();
         use = n++;
-        oPos[use * 3] = pos[v * 3]; oPos[use * 3 + 1] = pos[v * 3 + 1]; oPos[use * 3 + 2] = pos[v * 3 + 2];
+        src[use] = v;
         oNrm[use * 3] = nx; oNrm[use * 3 + 1] = ny; oNrm[use * 3 + 2] = nz;
         if (oCol) oCol[use] = col;
       }
       oIdx[corners[i < b ? i : i - b + a]] = use;
     }
   }
-  return { pos: oPos.slice(0, n * 3), nrm: oNrm.slice(0, n * 3), idx: oIdx, vcol: oCol ? oCol.slice(0, n) : null };
+  fn = null;
+  const oPos = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) { const v = src[k] * 3; oPos[k * 3] = pos[v]; oPos[k * 3 + 1] = pos[v + 1]; oPos[k * 3 + 2] = pos[v + 2]; }
+  return { pos: oPos, nrm: oNrm.slice(0, n * 3), idx: oIdx, vcol: oCol ? oCol.slice(0, n) : null };
 }

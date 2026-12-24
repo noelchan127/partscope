@@ -14,7 +14,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
-import { unzipSync } from 'three/addons/libs/fflate.module.js';
+import { unzipSync, zipSync } from 'three/addons/libs/fflate.module.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -741,24 +741,32 @@ async function readAndOpen(list, read) {
     if (ctl.signal.aborted || !busy.current()) return; // cancelled, or another file was opened meanwhile
   }
   busy.done();
-  if (sources.length && await loadSources(sources) === null) return;
+  if (sources.length && [null, 'cancelled'].includes(await loadSources(sources))) return;
   if (unreadable.length) toast(`Could not read ${unreadable.join(', ')}. The file may have been moved or deleted, or be too large for this device.`, true);
   else if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
 }
 
 // Nothing was opened (cancelled or failed), so the model shown, and the STEP detail it was made with, stay.
 function keepDetail() { if (modelQuality) settings.quality = $('#set-quality').value = modelQuality; }
-// Returns true when a model was opened, false when not, null when another file was opened meanwhile.
+// Returns true when a model was opened, false when not, 'cancelled', or null when another file was opened meanwhile.
 async function loadSources(sources, opts = {}) {
+  const newParts = [];
+  let opened = null;
+  try { return opened = await loadInto(newParts, sources, opts); }
+  finally { if (opened !== true) for (const p of newParts) if (p.stopEdges) p.stopEdges(); } // not shown: nobody needs its edges
+}
+async function loadInto(newParts, sources, opts) {
   const busy = startBusy(`Opening ${sources[0].name}`);
   // Keep a copy of the files only if a STEP/IGES/BREP file is among them (needed to re-mesh at another detail level).
   const keepBuffers = sources.some((s) => FORMATS[ext(s.name)] === 'occt');
   const t0 = performance.now();
-  const newParts = [];
   const fileNodes = [];
   const pendingEdges = [];
   let tessMs = 0;
   const failed = []; // files that could not be opened; the others still load
+  let cancelled = false;
+  // Lets the page repaint, and the Cancel button work also where no worker is busy. False: another file took over.
+  const pause = async () => { cancelHook = () => { cancelled = true; }; await nextFrame(); if (!busy.current()) return false; cancelHook = null; if (cancelled) throw new Error('cancelled'); return true; };
   try {
     for (const src of sources) {
       const before = newParts.length, edgesBefore = pendingEdges.length;
@@ -768,8 +776,7 @@ async function loadSources(sources, opts = {}) {
       const label = `Opening ${src.name}`;
       const keep = keepBuffers ? src.buffer.slice(0) : null;
       busy.show(label, fmtBytes(src.size));
-      await nextFrame();
-      if (!busy.current()) return null;
+      if (!await pause()) return null;
       let node;
       if (kind === 'occt') {
         if (!occtWorker) busy.show(label, 'Starting the STEP engine…');
@@ -794,16 +801,16 @@ async function loadSources(sources, opts = {}) {
         failed.push({ name: src.name, msg: err.message || String(err) });
       }
     }
+    busy.show('Building scene…');
+    if (!await pause()) return null;
   } catch (err) {
     if (!busy.current()) return null;
     busy.done();
-    if (err.message !== 'cancelled') toast(err.message || String(err), true);
     keepDetail();
+    if (err.message === 'cancelled') return 'cancelled';
+    toast(err.message || String(err), true);
     return false;
   }
-  busy.show('Building scene…');
-  await nextFrame();
-  if (!busy.current()) return null;
   if (!newParts.length) {
     busy.done();
     if (failed.length === 1) toast(failed[0].msg, true);
@@ -883,7 +890,7 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
     }
     obj = new THREE.Mesh(g, new THREE.MeshStandardMaterial());
     obj.name = src.name.replace(/\.[^.]+$/, '');
-  } else if (kind === '3mf') { obj = new ThreeMFLoader().parse(src.buffer); obj.scale.multiplyScalar(unit3MF(src.buffer)); }
+  } else if (kind === '3mf') { const { unit, buffer } = prepare3MF(src.buffer); obj = new ThreeMFLoader().parse(buffer); obj.scale.multiplyScalar(unit); }
   const fileNode = { name: src.name, children: [], parts: [] };
   obj.updateMatrixWorld(true);
   const walk = (o, node) => {
@@ -914,16 +921,49 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
   return fileNode;
 }
 const DEFAULT_MATERIAL_NAME = THREE.Loader.DEFAULT_MATERIAL_NAME; // what the loaders call a mesh without a material
-// Millimetres per unit of a 3MF file. The format states its unit, but the loader ignores it.
-function unit3MF(buffer) {
+// What the 3MF loader leaves out. unit: millimetres per unit of the file. buffer: a package of several model files
+// (3MF production extension, e.g. from Bambu Studio or OrcaSlicer) numbers its objects per file, but the loader keeps
+// one list for all of them, so the last object 1 replaced the others: give them numbers of their own.
+function prepare3MF(buffer) {
+  let unit = 1;
   try {
-    const head = {}, text = (u8, n) => new TextDecoder().decode(u8.subarray(0, n));
-    const rels = unzipSync(new Uint8Array(buffer), { filter: (f) => f.name === '_rels/.rels' })['_rels/.rels'];
-    const main = (/Target\s*=\s*["']\/?([^"']+\.model)["']/i.exec(rels ? text(rels, 65536) : '') || [])[1] || '3D/3dmodel.model';
-    Object.assign(head, unzipSync(new Uint8Array(buffer), { filter: (f) => f.name.toLowerCase() === main.toLowerCase() }));
-    const unit = (/<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']/.exec(text(Object.values(head)[0], 65536)) || [])[1];
-    return { micron: 0.001, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[unit] || 1;
-  } catch (e) { return 1; }
+    const zip = unzipSync(new Uint8Array(buffer), { filter: (f) => /\.(model|rels)$/i.test(f.name) }), names = Object.keys(zip).filter((n) => /\.model$/i.test(n));
+    const main = names.find((n) => /^3D\/[^/]*\.model$/.test(n)) || names[0]; // the one the loader builds
+    const word = (/<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']/.exec(new TextDecoder().decode(zip[main].subarray(0, 65536))) || [])[1] || '';
+    unit = { micron: 0.001, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[word.toLowerCase()] || 1;
+    if (names.length > 1) buffer = renumber3MF(buffer, zip, names, main) || buffer;
+  } catch (e) { /* not a readable package: the loader says so */ }
+  return { unit, buffer };
+}
+function renumber3MF(buffer, zip, names, main) {
+  const TAG = /<(?:[\w.-]+:)?(object|component|item)\b[^>]*>/g, ID = /(\sid\s*=\s*["'])([^"']*)/, REF = /(\sobjectid\s*=\s*["'])([^"']*)/, PATH = /\s(?:[\w.-]+:)?path\s*=\s*["']\/?([^"']*)/;
+  const text = {}, seen = new Set(); let twice = false;
+  for (const n of names) {
+    text[n] = new TextDecoder().decode(zip[n]);
+    for (const m of text[n].matchAll(TAG)) if (m[1] === 'object') { const id = (ID.exec(m[0]) || [])[2]; if (seen.has(id)) twice = true; seen.add(id); }
+  }
+  if (!twice) return null;
+  const all = unzipSync(new Uint8Array(buffer)), number = (file, id) => (file === main || !text[file] ? id : `${names.indexOf(file)}_${id}`);
+  for (const n of names) all[n] = new TextEncoder().encode(text[n].replace(TAG, (tag, kind) => {
+    if (kind === 'object') return tag.replace(ID, (_, a, id) => a + number(n, id));
+    const file = (PATH.exec(tag) || [])[1] || n;
+    return tag.replace(REF, (_, a, id) => a + number(file, id));
+  }));
+  return zipSync(all, { level: 0 }).buffer;
+}
+// Remembers triangles of pos (nine numbers each) by their exact corners.
+function triangleSet(pos) {
+  const bits = new Int32Array(pos.buffer, pos.byteOffset, pos.length); let cap = 16; while (cap < pos.length / 9 * 1.5) cap *= 2;
+  const table = new Int32Array(cap).fill(-1);
+  const find = (t) => {
+    let h = 0; for (let i = t * 9; i < t * 9 + 9; i++) h = Math.imul(h ^ bits[i], 0x9e3779b1) ^ (h >>> 13);
+    for (h = (h ^ (h >>> 15)) & (cap - 1); ; h = (h + 1) & (cap - 1)) {
+      const u = table[h]; if (u < 0) return h;
+      let i = 0; while (i < 9 && bits[u * 9 + i] === bits[t * 9 + i]) i++;
+      if (i === 9) return h;
+    }
+  };
+  return { has: (t) => table[find(t)] >= 0, add: (t) => { table[find(t)] = t; } };
 }
 // The meshes of one part (more than one only for a 3MF object with several colours) as typed arrays, in place.
 function readMeshes(meshes, fileColours) {
@@ -938,22 +978,28 @@ function readMeshes(meshes, fileColours) {
       if (!idx) idx = Uint32Array.from({ length: n }, (_, i) => i);
       for (let i = 0; i + 2 < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
     }
-    // Colour of triangle t: its own, the material's, or none (3MF materials are real colours, except the loader's white for "no material").
+    if (idx) { // a damaged file: leave out triangles with a corner that does not exist
+      let k = 0;
+      for (let i = 0; i + 2 < idx.length; i += 3) if (idx[i] < n && idx[i + 1] < n && idx[i + 2] < n) { idx[k++] = idx[i]; idx[k++] = idx[i + 1]; idx[k++] = idx[i + 2]; }
+      if (k < idx.length) idx = idx.slice(0, k);
+    }
+    // Colour of triangle t: its own, the material's, or none (3MF materials are real colours, except the loader's white
+    // for "no material" and for textures, which are not shown).
     const mat = Array.isArray(o.material) ? o.material[0] : o.material, srgb = (k) => { k.convertLinearToSRGB(); return [k.r, k.g, k.b]; };
-    const whole = fileColours && !ca && mat && mat.color && mat.name !== DEFAULT_MATERIAL_NAME ? srgb(mat.color.clone()) : null;
-    return { pos, nrm, idx, nt: Math.floor((idx ? idx.length : n) / 3), whole, colour: ca ? (t) => srgb(c.fromBufferAttribute(ca, idx ? idx[t * 3] : t * 3)) : () => whole, rest: fileColours && !ca && !whole };
+    const whole = fileColours && !ca && mat && mat.color && !mat.map && mat.name !== DEFAULT_MATERIAL_NAME ? srgb(mat.color.clone()) : null;
+    return { pos, nrm, idx, nt: Math.floor((idx ? idx.length : n) / 3), whole, colour: ca ? (t) => srgb(c.fromBufferAttribute(ca, idx ? idx[t * 3] : t * 3)) : () => whole, rest: fileColours && !!mat && mat.name === DEFAULT_MATERIAL_NAME };
   };
   const list = meshes.map(read), one = list.length === 1 && !meshes[0].material.vertexColors;
-  if (one) { const m = list[0]; return m.nrm || !m.idx ? { ...m, color: m.whole } : { ...creasedMesh(m.pos, m.idx), color: m.whole }; }
+  if (one) { const m = list[0]; return m.nrm ? { ...m, color: m.whole } : { ...creasedMesh(m.pos, m.idx), color: m.whole }; }
   // Put the meshes together. The loader's mesh for "triangles without a colour" holds all triangles of the object,
   // so the coloured ones must be left out of it.
-  const nt = list.reduce((a, m) => a + m.nt, 0), pos = new Float32Array(nt * 9), tri = new Uint16Array(nt), cols = [], byKey = new Map(), seen = list.some((m) => m.rest) ? new Set() : null;
+  const nt = list.reduce((a, m) => a + m.nt, 0), pos = new Float32Array(nt * 9), tri = new Uint16Array(nt), cols = [], byKey = new Map(), seen = list.some((m) => m.rest) ? triangleSet(pos) : null;
   const number = (k) => { const key = k ? k.map((x) => Math.round(x * 255)).join() : ''; let i = byKey.get(key); if (i === undefined) { i = cols.length < 65535 ? cols.push(k) - 1 : 0; byKey.set(key, i); } return i; };
   let t = 0;
   for (const m of [...list].sort((a, b) => a.rest - b.rest)) {
     for (let i = 0; i < m.nt; i++) {
       for (let k = 0; k < 3; k++) { const a = (m.idx ? m.idx[i * 3 + k] : i * 3 + k) * 3; pos[t * 9 + k * 3] = m.pos[a]; pos[t * 9 + k * 3 + 1] = m.pos[a + 1]; pos[t * 9 + k * 3 + 2] = m.pos[a + 2]; }
-      if (seen) { const key = pos.subarray(t * 9, t * 9 + 9).join(); if (m.rest) { if (seen.has(key)) continue; } else seen.add(key); }
+      if (seen) { if (!m.rest) seen.add(t); else if (seen.has(t)) continue; }
       tri[t++] = number(m.colour(i));
     }
   }
@@ -2083,6 +2129,8 @@ applySideWidth();
 
 // Toolbar: always fits. Labels go first, then the app name, measured against the real width
 // (label lengths change with fonts and display scaling, so fixed breakpoints are not enough).
+// Phones: the 3D view ends where the bottom toolbar starts, also when larger text makes the toolbar taller.
+new ResizeObserver(() => { if (mqMobile.matches) document.body.style.setProperty('--tools-h', $('#tools').offsetHeight + 'px'); }).observe($('#tools'));
 function fitToolbar() {
   const topBar = document.getElementById('top');
   const tiers = ['t1', 't2', 't3', 't4'];
