@@ -465,6 +465,8 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     const opens = async (f) => { const n = await page.evaluate(() => { document.getElementById('toast').className = ''; return window.__ocv.loadCount; }); await page.setInputFiles('#file', f); await page.waitForFunction((n) => (window.__ocv.loadCount > n || document.getElementById('toast').className.includes('err')) && document.getElementById('loading').hidden, n, { timeout: 60000 }); return page.evaluate((n) => window.__ocv.loadCount > n, n); };
     const odd = await opens(fx('odd-paths.3mf')) && await page.evaluate(() => window.__ocv.parts.map((p) => `${p.name} ${+p.bbox.min.x.toFixed(2)}..${+p.bbox.max.x.toFixed(2)}`).join());
     check(odd === 'Metric 0..10,Inch 100.8..126.2', `3MF: unusual paths open, and a part file in inches inside a millimetre package has the right size and place (${odd})`);
+    const nested = await opens(fx('nested-files.3mf')) && await page.evaluate(() => window.__ocv.parts.map((p) => `${p.name} ${+p.bbox.min.x.toFixed(2)}..${+p.bbox.max.x.toFixed(2)}`).join());
+    check(nested === 'Nested 5..15', `3MF: a file that uses another one listed after it opens (${nested})`);
     await load(page, fx('blend.3mf')); const blend = await page.evaluate(() => { const p = window.__ocv.parts[0], b = window.__ocv.batches[0].geometry.getAttribute('color'), seen = new Set(); let mixed = 0; for (let i = 0; i < p.idx.length; i += 3) { const c = [0, 1, 2].map((k) => p.vcol && p.vcol[p.idx[i + k]]); if (new Set(c).size > 1) mixed++; c.forEach((x) => seen.add(x)); } return [window.__ocv.parts.length, mixed, seen.size, !!b, window.__ocv.combinedProps().openEdges].join(); });
     check(blend === '1,12,2,true,0', `3MF: triangles with a colour per corner blend them (${blend})`);
     // A damaged file: a triangle that points at a corner that does not exist is left out, the rest is shown.
@@ -652,6 +654,19 @@ for (const [w, h] of [[667, 311], [740, 296], [844, 326], [932, 370]]) {
     await page.setViewportSize({ width: 1000, height: 800 }); await page.waitForTimeout(200); const c = await vis();
     check([a, b, saved !== false, c].join() === 'hidden false,visible true,true,visible true', `${w}x${h}: the side panel starts closed on a phone on its side (${[a, b, saved, c]})`);
   }
+  await page.setViewportSize({ width: w, height: h }); await load(page, stlFile);
+  const cut = await page.evaluate(async () => { // every menu item can be reached, and open panels leave the middle of the view free
+    const H = innerHeight - 21, bad = []; document.getElementById('haptics-row').hidden = false;
+    for (const d of document.querySelectorAll('details.menu')) {
+      d.open = true; const p = d.querySelector('.pop'); p.scrollTop = 1e6; await new Promise((r) => setTimeout(r, 50)); const items = [...p.querySelectorAll('button,select,input')].filter((e) => e.getBoundingClientRect().height), b = items.at(-1).getBoundingClientRect(), q = p.getBoundingClientRect();
+      if (q.bottom > H + 0.5 || q.top < 0 || b.bottom > q.bottom + 0.5 || p.scrollWidth > p.clientWidth) bad.push(`menu ${d.querySelector('summary').title} ${Math.round(q.top)}..${Math.round(q.bottom)}`);
+      if (innerWidth > 760 && d.querySelector('[data-view]') && p.scrollHeight > p.clientHeight) bad.push('views need scrolling'); d.open = false;
+    }
+    window.__ocv.setSection(true); window.__ocv.setMeasuring(true); await new Promise((r) => setTimeout(r, 100));
+    const v = document.getElementById('viewport').getBoundingClientRect(), mid = (v.left + v.right) / 2;
+    for (const i of ['section-panel', 'measure-panel']) { const e = document.getElementById(i), b = e.getBoundingClientRect(); if (b.height < 60 || b.bottom > v.bottom || (b.left < mid && b.right > mid)) bad.push(`${i} ${Math.round(b.left)}..${Math.round(b.right)},${Math.round(b.top)}..${Math.round(b.bottom)}`); }
+    window.__ocv.setMeasuring(false); window.__ocv.setSection(false); return bad; });
+  check(!cut.length, `${w}x${h}: menus fit or scroll, and Section and Measure leave the model visible ${JSON.stringify(cut)}`);
   check(!r.length, `${w}x${h} with a notch: the start card and buttons are fully visible ${JSON.stringify(r)}`);
   await ctx.close();
 }

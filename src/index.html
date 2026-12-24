@@ -43,7 +43,7 @@ select.tb{appearance:none;padding-right:26px;background:var(--panel2) url("data:
 .menu{position:relative}
 .menu>summary{list-style:none}
 .menu>summary::-webkit-details-marker{display:none}
-.pop{position:absolute;top:38px;left:0;z-index:30;min-width:170px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:6px}
+.pop{position:absolute;top:38px;left:0;z-index:30;max-height:calc(100vh - 54px);max-height:calc(100dvh - 54px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain;min-width:170px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:6px}
 .menu.right .pop{left:auto;right:0}
 .pop button.mi{display:flex;width:100%;align-items:center;justify-content:space-between;gap:16px;padding:7px 10px;border:0;background:none;border-radius:6px;text-align:left}
 .pop button.mi:hover{background:var(--hover)}
@@ -250,6 +250,15 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
   dialog{max-height:calc(100dvh - 24px)}
   .keys{grid-template-columns:auto 1fr}
 }
+/* Little height (a phone on its side): one below the other, the panels would hide the model or not fit. Section goes left, Measure right. */
+@media (min-width:560px) and (max-width:1000px) and (max-height:480px){
+  #fpanels{top:8px;bottom:8px;left:8px;right:8px;width:auto;max-height:none;flex-direction:row;justify-content:space-between;align-items:flex-start}
+  .fpanel{width:220px;max-height:100%;padding:8px 10px}
+  #section-panel{flex:0 1 auto}
+  #section-panel:not([hidden])~#measure-panel #measure-hint{display:none}
+}
+@media (pointer:coarse) and (max-height:480px){.pop button.mi{padding:7px 12px}} /* all standard views fit without scrolling */
+@media (pointer:coarse){#status .hint{display:none}} /* it describes a mouse */
 </style>
 </head>
 <body>

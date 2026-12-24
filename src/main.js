@@ -946,20 +946,26 @@ function prepare3MF(buffer) {
 }
 function repack3MF(buffer, names, main, byPath, ratio, read, usual) {
   const TAG = /<(?:[\w.-]+:)?(object|component|item)\b[^>]*>/g, VERTEX = /<(?:[\w.-]+:)?vertex\b[^>]*>/g, ID = /(\sid\s*=\s*["'])([^"']*)/, REF = /(\sobjectid\s*=\s*["'])([^"']*)/, PATH = /\s(?:[\w.-]+:)?path\s*=\s*["']([^"']*)/;
-  const text = {}, seen = new Set(); let needed = !usual;
+  const text = {}, seen = new Set(), uses = {}; let needed = !usual;
   for (const n of names) {
-    text[n] = read(n);
+    text[n] = read(n); uses[n] = new Set();
     if (ratio(n) !== 1) needed = true;
-    for (const m of text[n].matchAll(/<(?:[\w.-]+:)?object\b[^>]*>/g)) { const id = (ID.exec(m[0]) || [])[2]; if (seen.has(id)) needed = true; seen.add(id); }
+    for (const m of text[n].matchAll(TAG)) {
+      if (m[1] === 'object') { const id = (ID.exec(m[0]) || [])[2]; if (seen.has(id)) needed = true; seen.add(id); } else { const file = byPath((PATH.exec(m[0]) || [])[1] || n); if (file && file !== n) uses[n].add(file); }
+    }
+    if (n !== main && uses[n].size) needed = true;
   }
   if (!needed) return null;
+  // The loader builds the files in the order of the package: one that uses another must come after it.
+  const order = new Set(), begun = new Set(), place = (n) => { if (begun.has(n)) return; begun.add(n); uses[n].forEach(place); order.add(n); };
+  names.forEach(place);
   const all = unzipSync(new Uint8Array(buffer)), number = (file, id) => (file === main ? id : `${names.indexOf(file)}_${id}`);
-  for (const n of Object.keys(all)) if (names.includes(n) || n.toLowerCase() === '_rels/.rels') delete all[n];
+  for (const n of Object.keys(all)) if (names.includes(n) || /^(\.?\/)*_rels\/\.rels$/i.test(n)) delete all[n];
   const write = (t) => new TextEncoder().encode(t);
-  names.forEach((n, i) => {
+  order.forEach((n) => {
     const k = ratio(n), times = (v) => String(Number(v) * k);
     if (k !== 1) text[n] = text[n].replace(VERTEX, (tag) => tag.replace(/(\s[xyz]\s*=\s*["'])([^"']*)/g, (_, a, v) => a + times(v)));
-    all[n === main ? '3D/3dmodel.model' : `3D/Objects/${i}.model`] = write(text[n].replace(TAG, (tag, kind) => {
+    all[n === main ? '3D/3dmodel.model' : `3D/Objects/${names.indexOf(n)}.model`] = write(text[n].replace(TAG, (tag, kind) => {
       if (kind === 'object') return tag.replace(ID, (_, a, id) => a + number(n, id));
       if (k !== 1) tag = tag.replace(/(\stransform\s*=\s*["'])([^"']*)/, (_, a, v) => a + v.trim().split(/\s+/).map((x, j) => (j > 8 ? times(x) : x)).join(' '));
       const file = byPath((PATH.exec(tag) || [])[1] || n) || n;
