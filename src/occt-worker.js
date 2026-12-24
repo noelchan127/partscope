@@ -49,17 +49,19 @@ self.onmessage = async (ev) => {
         const idx = new Uint32Array(m.index.array);
         const ntri = idx.length / 3;
         const triFace = new Int32Array(ntri).fill(-1); // -1: triangle not covered by any face record
-        let faceColor = null;
-        if (m.brep_faces) {
-          m.brep_faces.forEach((f, i) => {
-            for (let t = f.first; t <= f.last && t < ntri; t++) triFace[t] = i;
-            if (!faceColor && f.color) faceColor = toColor(f.color);
-          });
-        }
+        // Colour of each face, or the part's own. One colour everywhere: the part has that colour (cols stays null).
+        const own = toColor(m.color), cols = [], byKey = new Map(), vcol = new Uint16Array(pos.length / 3);
+        const number = (c) => { const k = c ? c.join() : ''; if (!byKey.has(k)) byKey.set(k, cols.length < 65535 ? cols.push(c) - 1 : 0); return byKey.get(k); };
+        (m.brep_faces || []).forEach((f, i) => {
+          const k = number(toColor(f.color) || own);
+          for (let t = f.first; t <= f.last && t < ntri; t++) { triFace[t] = i; for (let j = t * 3; j < t * 3 + 3; j++) vcol[idx[j]] = k; } // faces share no vertices
+        });
+        const mixed = cols.length > 1;
         const edges = computeEdges(pos, idx, m.brep_faces && m.brep_faces.length ? triFace : null, Math.cos(30 * Math.PI / 180));
-        meshes.push({ name: m.name || '', color: toColor(m.color) || faceColor, pos, nrm, idx, edges });
+        meshes.push({ name: m.name || '', color: mixed ? own : cols[0] || own, cols: mixed ? cols : null, vcol: mixed ? vcol : null, pos, nrm, idx, edges });
         transfer.push(pos.buffer, idx.buffer, edges.buffer);
         if (nrm) transfer.push(nrm.buffer);
+        if (mixed) transfer.push(vcol.buffer);
       }
       const strip = (n) => ({ name: n.name || '', meshes: n.meshes || [], children: (n.children || []).map(strip) });
       self.postMessage({ type: 'result', id: msg.id, meshes, root: strip(res.root), tessMs: t1 - t0 }, transfer);

@@ -21,7 +21,10 @@ adb shell am start -W -a android.intent.action.VIEW -d "content://media/external
 sleep 40
 adb exec-out screencap -p > "$OUT/android-opened.png"
 # The test model is mostly bright green; the start screen has none. A quiet failure to open it shows only in the picture.
-green() { python3 - "$1" <<'PY'
+# green <picture>: per mille of bright green pixels; dark <picture>: per mille of dark ones.
+green() { pixels "$1" green; }
+dark() { pixels "$1" dark; }
+pixels() { python3 - "$1" "$2" <<'PY'
 import sys, zlib, struct
 d = open(sys.argv[1], 'rb').read(); p = 8; z = b''
 while p < len(d):
@@ -41,13 +44,19 @@ for y in range(h):
             e = a + u - q; pa, pb, pc = abs(e - a), abs(e - u), abs(e - q); v = a if pa <= pb and pa <= pc else u if pb <= pc else q
         else: v = 0
         row[i] = (row[i] + v) & 255
-    hits += sum(1 for x in range(0, s, c) if row[x + 1] > 150 and row[x + 1] > row[x + 2] + 90)
+    if sys.argv[2] == 'green': hits += sum(1 for x in range(0, s, c) if row[x + 1] > 150 and row[x + 1] > row[x + 2] + 90)
+    else: hits += sum(1 for x in range(0, s, c) if row[x] < 70 and row[x + 1] < 70 and row[x + 2] < 80)
     prev = row
 print(round(1000 * hits / (w * h)))
 PY
 }
 BEFORE=$(green "$OUT/android-launch.png"); AFTER=$(green "$OUT/android-opened.png")
 [ -n "$BEFORE" ] && [ -n "$AFTER" ] && [ "$BEFORE" -lt 5 ] && [ "$AFTER" -gt 40 ] && echo "- model on screen: ok ($BEFORE -> $AFTER per mille green)" >> "$R" || echo "- model on screen: FAILED ($BEFORE -> $AFTER per mille green)" >> "$R"
+# Theme "System": switching the phone to dark mode while the app is open must turn the app dark too.
+adb shell cmd uimode night yes >/dev/null; sleep 6; adb exec-out screencap -p > "$OUT/android-dark.png"
+adb shell cmd uimode night no >/dev/null; sleep 6; adb exec-out screencap -p > "$OUT/android-light.png"
+D=$(dark "$OUT/android-dark.png"); L=$(dark "$OUT/android-light.png")
+[ -n "$D" ] && [ -n "$L" ] && [ "$D" -gt 500 ] && [ "$L" -lt 300 ] && echo "- follows the phone's dark mode: ok (dark $D, light $L per mille)" >> "$R" || echo "- follows the phone's dark mode: FAILED (dark $D, light $L per mille)" >> "$R"
 # The page's process is ended by Android when memory runs out: the app must restart the viewer, not close.
 adb root >/dev/null 2>&1; sleep 5; adb wait-for-device
 APP=$(adb shell pidof $PKG | tr -d '\r')

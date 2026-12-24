@@ -85,6 +85,12 @@ try {
     log(`edition = ${await page.evaluate(() => document.getElementById('edition').textContent)}`);
     log(`title = ${await page.title()}`);
     await shot(page, label);
+    // "System" must follow Windows again after Dark was chosen (it used to stay on the last forced theme).
+    await page.emulateMedia({ colorScheme: null }); // Playwright otherwise makes every page believe the system is light
+    const theme = async (t) => { await page.evaluate((t) => document.querySelector(`[data-theme-opt=${t}]`).click(), t); await page.waitForTimeout(1500); return page.evaluate(() => document.documentElement.dataset.theme + (matchMedia('(prefers-color-scheme: dark)').matches ? '/dark' : '/light')); };
+    const sys0 = await theme('system'), dark = await theme('dark'), sys1 = await theme('system');
+    log(`theme: system ${sys0}, dark ${dark}, system again ${sys1}`);
+    if (sys0 !== sys1) throw new Error('choosing System after Dark does not follow Windows again');
     if (second) {
       const t2 = Date.now();
       spawn(exe, [second], { detached: true, stdio: 'ignore' }).unref();

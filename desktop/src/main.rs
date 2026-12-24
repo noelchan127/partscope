@@ -84,7 +84,8 @@ fn take_opened_files(state: State<'_, Mutex<OpenedFiles>>) -> Vec<OpenedFile> {
 }
 
 /// Reads a file that Windows handed to the app. Only those files can be read: the page cannot ask for other paths.
-#[tauri::command]
+/// (async): not on the main thread, so the window keeps responding while a big file or a slow network drive is read.
+#[tauri::command(async)]
 fn read_opened_file(id: u64, state: State<'_, Mutex<OpenedFiles>>) -> Result<Response, String> {
     let path = state.lock().unwrap().paths.remove(&id).ok_or("This file is no longer available.")?;
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
@@ -135,9 +136,10 @@ fn set_fullscreen(window: WebviewWindow, on: bool) -> Result<(), String> {
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
+/// Title bar and page colours: dark, light, or None to follow Windows (also when Windows changes later).
 #[tauri::command]
-fn set_theme(window: WebviewWindow, dark: bool) {
-    let _ = window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+fn set_theme(window: WebviewWindow, dark: Option<bool>) {
+    let _ = window.set_theme(dark.map(|d| if d { tauri::Theme::Dark } else { tauri::Theme::Light }));
 }
 
 /// Opens the project links from the About box in the default browser (https only).

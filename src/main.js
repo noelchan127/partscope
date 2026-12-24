@@ -14,11 +14,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+import { unzipSync } from 'three/addons/libs/fflate.module.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { combinedProps, enclosedAir, airMesh } from './massprops.js';
+import { creasedMesh } from './mesh.js';
 import { cutPart, insideCut, cutCorners, cutLines, CutFace } from './section.js';
 
 const APP_VERSION = __APP_VERSION__;
@@ -62,7 +64,8 @@ function applyTheme() {
   if (tu) tu.setAttribute('href', effectiveTheme() === 'dark' ? '#i-sun' : '#i-moon');
   if (window.__ocvReady) { updateDisplayMaterials(); requestRender(); }
   if (ANDROID_HOST) { try { ANDROID_HOST.setBarsDark(effectiveTheme() === 'dark', cssVar('--panel')); } catch (e) { /* older app */ } }
-  if (TAURI) TAURI.core.invoke('set_theme', { dark: effectiveTheme() === 'dark' }).catch(() => {});
+  // "System" must not force the window either way, or the app would no longer hear when Windows changes.
+  if (TAURI) TAURI.core.invoke('set_theme', { dark: settings.theme === 'system' ? null : settings.theme === 'dark' }).catch(() => {});
 }
 mqDark.addEventListener('change', () => { if (settings.theme === 'system') applyTheme(); });
 applyTheme();
@@ -243,7 +246,8 @@ window.addEventListener('resize', () => { if (pixelRatioChanged()) resize(true);
     .addEventListener('change', () => { if (pixelRatioChanged()) resize(true); watchPixelRatio(); }, { once: true });
 })();
 // ---------------------------------------------------------------- model data
-// part = { id, name, pos, nrm, idx, edges, color, tris, visible, node, bbox }
+// part = { id, name, pos, nrm, idx, edges, color, tris, visible, node, bbox }, and for a part whose faces have
+// different colours in the file: cols (the colours, null = none) and vcol (colour number per vertex)
 let parts = [];
 let treeRoot = null;
 let sceneBox = new THREE.Box3();
@@ -265,9 +269,10 @@ function shadedMaterial(key) {
   if (!m) {
     const c = new THREE.Color();
     if (key === 'default') c.set(settings.modelColor || DEFAULT_COLOR);
+    else if (key === 'faces') c.set('#ffffff'); // the colours are in the mesh (part.cols)
     else if (key[0] === '#') c.set(key);
     else { const [r, g, b] = key.split(',').map(Number); c.setRGB(r, g, b, THREE.SRGBColorSpace); }
-    m = new THREE.MeshStandardMaterial({ color: c, metalness: 0.08, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    m = new THREE.MeshStandardMaterial({ color: c, vertexColors: key === 'faces', metalness: 0.08, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     matCache.set(key, m);
   }
   return m;
@@ -322,16 +327,23 @@ const cutOpen = new Map(); // part -> mesh painting its inside walls (see cutOpe
 // ---------------------------------------------------------------- batching
 function partColorKey(p) {
   if (p.userColor) return p.userColor;
+  if (settings.fileColors && p.cols) return 'faces';
   if (!settings.fileColors || !p.color) return 'default';
   return p.color.map((v) => Math.round(v * 1000) / 1000).join(',');
 }
-function concatParts(list) {
+// Colour per vertex for parts whose faces have different colours. Faces without one get the model colour.
+function paintFaces(p, out, at) {
+  const c = new THREE.Color(), rgb = p.cols.map((k) => (k ? c.setRGB(k[0], k[1], k[2], THREE.SRGBColorSpace) : c.set(settings.modelColor || DEFAULT_COLOR)).toArray());
+  for (let i = 0; i < p.vcol.length; i++) out.set(rgb[p.vcol[i]], at + i * 3);
+}
+function concatParts(list, colours) {
   if (list.length === 1) { // one part: use its arrays directly instead of copying them
     const p = list[0];
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(p.nrm, 3));
     if (p.idx) g.setIndex(new THREE.BufferAttribute(p.idx, 1));
+    if (colours) { const c = new Float32Array(p.pos.length); paintFaces(p, c, 0); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
     g.computeBoundingBox(); g.computeBoundingSphere();
     return { geometry: g, triPart: p.id };
   }
@@ -339,12 +351,13 @@ function concatParts(list) {
   for (const p of list) { nv += p.pos.length / 3; ni += p.idx ? p.idx.length : p.pos.length / 3; }
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
   const index = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
-  const triPart = new Int32Array(ni / 3);
+  const triPart = new Int32Array(ni / 3), col = colours ? new Float32Array(nv * 3) : null;
   let vo = 0, io = 0;
   for (const p of list) {
     const n = p.pos.length / 3;
     pos.set(p.pos, vo * 3);
     nrm.set(p.nrm, vo * 3);
+    if (col) paintFaces(p, col, vo * 3);
     if (p.idx) { const s = p.idx; for (let k = 0; k < s.length; k++) index[io + k] = s[k] + vo; triPart.fill(p.id, io / 3, (io + s.length) / 3); io += s.length; }
     else { for (let k = 0; k < n; k++) index[io + k] = vo + k; triPart.fill(p.id, io / 3, (io + n) / 3); io += n; }
     vo += n;
@@ -352,9 +365,19 @@ function concatParts(list) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeBoundingBox(); g.computeBoundingSphere();
   return { geometry: g, triPart };
+}
+// The model colour changed: repaint the uncoloured faces of parts that also have coloured ones.
+function repaintFaces() {
+  for (const b of batches) {
+    if (b.userData.colorKey !== 'faces') continue;
+    const c = b.geometry.getAttribute('color'); let at = 0;
+    for (const p of b.userData.parts) { paintFaces(p, c.array, at); at += p.pos.length; }
+    c.needsUpdate = true;
+  }
 }
 function disposeObj(o) { if (o) { o.geometry.dispose(); o.parent && o.parent.remove(o); } }
 
@@ -375,11 +398,11 @@ function rebuildBatches() {
     // Hiding, showing or recolouring some parts leaves the other groups as they were: keep those meshes.
     // Same parts with another colour (recolouring) keep their geometry too; only the material changes.
     let i = old.findIndex((m) => m.userData.colorKey === k && sameParts(m.userData.parts, list));
-    if (i < 0) i = old.findIndex((m) => sameParts(m.userData.parts, list));
+    if (i < 0) i = old.findIndex((m) => k !== 'faces' && m.userData.colorKey !== 'faces' && sameParts(m.userData.parts, list)); // 'faces' has its colours in the mesh
     let mesh;
     if (i >= 0) { mesh = old[i]; old.splice(i, 1); mesh.userData.colorKey = k; mesh.material = mesh.userData.shadedMat = shadedMaterial(k); }
     else {
-      const { geometry, triPart } = concatParts(list);
+      const { geometry, triPart } = concatParts(list, k === 'faces');
       mesh = new THREE.Mesh(geometry, shadedMaterial(k));
       mesh.userData.triPart = triPart;
       mesh.userData.shadedMat = mesh.material;
@@ -619,9 +642,10 @@ gizmo.addEventListener('click', (e) => {
 
 // ---------------------------------------------------------------- workers
 function workerFromScript(id) {
-  const src = document.getElementById(id).textContent;
-  return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  if (!workerUrls[id]) workerUrls[id] = URL.createObjectURL(new Blob([document.getElementById(id).textContent], { type: 'text/javascript' }));
+  return new Worker(workerUrls[id]);
 }
+const workerUrls = {};
 let occtWorker = null, occtReady = null;
 function getOcct() {
   if (occtWorker) return occtReady;
@@ -639,8 +663,14 @@ function getOcct() {
   return occtReady;
 }
 function killOcct() { if (occtWorker) occtWorker.terminate(); occtWorker = null; occtReady = null; }
+// Finds the edges of OBJ, PLY and 3MF parts. An STL file has a worker of its own (loadSTL), so it never waits for
+// the edges of the model before it, and cancelling it does not stop those.
 let geoWorker = null;
 function getGeo() { if (!geoWorker) geoWorker = workerFromScript('w-geo'); return geoWorker; }
+function stopEdges() { // the model is being replaced: nobody needs its edges any more
+  if (geoWorker) { geoWorker.terminate(); geoWorker = null; }
+  for (const p of parts) if (p.stopEdges) p.stopEdges();
+}
 
 let jobSeq = 0;
 function runOcct(format, buffer, onProgress) {
@@ -693,15 +723,25 @@ function ext(name) { const m = /\.([^.]+)$/.exec(name.toLowerCase()); return m ?
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 
 async function openFiles(fileList) {
-  const files = Array.from(fileList).filter((f) => FORMATS[ext(f.name)]);
-  const rejected = Array.from(fileList).filter((f) => !FORMATS[ext(f.name)]);
-  if (rejected.length && !files.length) { toast(`Unsupported file type: ${rejected.map((f) => f.name).join(', ')}`, true); return; }
-  if (!files.length) return;
+  await readAndOpen(Array.from(fileList), (f) => f.arrayBuffer());
+}
+// Reads the files (each has a name) with the progress box and Cancel, then opens them.
+async function readAndOpen(list, read) {
+  const ok = list.filter((f) => FORMATS[ext(f.name)]), rejected = list.filter((f) => !ok.includes(f)); // refused before reading them
+  if (!ok.length) { if (rejected.length) toast(`Unsupported file type: ${rejected.map((f) => f.name).join(', ')}`, true); return; }
+  const busy = startBusy('Opening ' + ok.map((f) => f.name).join(', '));
+  const ctl = new AbortController();
+  cancelHook = () => { ctl.abort(); busy.done(); }; // reading can take long, e.g. a file kept in the cloud
   const sources = [], unreadable = [];
-  for (const f of files) {
-    try { sources.push({ name: f.name, size: f.size, buffer: await f.arrayBuffer() }); } catch (e) { unreadable.push(f.name); } // moved, deleted, a folder, or too big for memory
+  for (const f of ok) {
+    try {
+      const buf = await read(f, ctl.signal);
+      sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
+    } catch (e) { unreadable.push(f.name); } // moved, deleted, a folder, or too big for memory
+    if (ctl.signal.aborted || !busy.current()) return; // cancelled, or another file was opened meanwhile
   }
-  if (sources.length) await loadSources(sources);
+  busy.done();
+  if (sources.length && await loadSources(sources) === null) return;
   if (unreadable.length) toast(`Could not read ${unreadable.join(', ')}. The file may have been moved or deleted, or be too large for this device.`, true);
   else if (rejected.length) toast(`Skipped unsupported: ${rejected.map((f) => f.name).join(', ')}`, true);
 }
@@ -738,7 +778,7 @@ async function loadSources(sources, opts = {}) {
         if (!busy.current()) return null;
         if (!res.meshes.length) throw new Error(`No 3D geometry was found in ${src.name}. If it is an assembly, its parts may be stored in separate files; open those, or export the assembly as a single STEP file.`);
         tessMs += res.tessMs;
-        const meshParts = res.meshes.map((m) => makePart(m.name, m.pos, m.nrm, m.idx, m.edges, m.color, newParts));
+        const meshParts = res.meshes.map((m) => Object.assign(makePart(m.name, m.pos, m.nrm, m.idx, m.edges, m.color, newParts), m.cols && { cols: m.cols, vcol: m.vcol }));
         node = buildOcctTree(res.root, meshParts, src.name);
       } else if (kind === 'stl') {
         node = await loadSTL(src, newParts, pendingEdges, label);
@@ -797,7 +837,7 @@ function makePart(name, pos, nrm, idx, edges, color, list) {
 
 function loadSTL(src, newParts, pendingEdges, label) {
   return new Promise((resolve, reject) => {
-    const w = getGeo();
+    const w = workerFromScript('w-geo');
     const id = ++jobSeq;
     let part = null;
     const onMsg = (ev) => {
@@ -806,7 +846,7 @@ function loadSTL(src, newParts, pendingEdges, label) {
       if (d.type === 'mesh') {
         part = makePart(src.name.replace(/\.[^.]+$/, ''), d.pos, d.nrm, null, null, null, newParts);
         const node = { name: src.name, children: [], parts: [part] };
-        part.node = node;
+        part.node = node; part.stopEdges = done;
         if (cancelHook === cancel) cancelHook = null; // from here the worker only finds the edges, in the background
         resolve(node);
       } else if (d.type === 'edges') {
@@ -814,12 +854,12 @@ function loadSTL(src, newParts, pendingEdges, label) {
         if (part) { part.edges = d.edges; if (parts.includes(part)) queueEdgeRebuild(); }
       } else if (d.type === 'error') { done(); reject(new Error(d.error)); }
     };
-    const done = () => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); };
+    const done = () => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); w.terminate(); };
     // If the worker dies (e.g. out of memory on a huge file), fail instead of waiting forever.
-    const onErr = () => { done(); w.terminate(); geoWorker = null; reject(new Error('The file is too large to open on this device, or it is damaged.')); };
+    const onErr = () => { done(); reject(new Error('The file is too large to open on this device, or it is damaged.')); };
     w.addEventListener('message', onMsg);
     w.addEventListener('error', onErr);
-    const cancel = () => { done(); w.terminate(); geoWorker = null; reject(new Error('cancelled')); };
+    const cancel = () => { done(); reject(new Error('cancelled')); };
     cancelHook = cancel;
     showLoading(label, 'Reading triangles…');
     w.postMessage({ type: 'stl', id, buffer: src.buffer }, [src.buffer]);
@@ -843,44 +883,82 @@ function loadWithThree(kind, src, newParts, pendingEdges) {
     }
     obj = new THREE.Mesh(g, new THREE.MeshStandardMaterial());
     obj.name = src.name.replace(/\.[^.]+$/, '');
-  } else if (kind === '3mf') obj = new ThreeMFLoader().parse(src.buffer);
+  } else if (kind === '3mf') { obj = new ThreeMFLoader().parse(src.buffer); obj.scale.multiplyScalar(unit3MF(src.buffer)); }
   const fileNode = { name: src.name, children: [], parts: [] };
   obj.updateMatrixWorld(true);
   const walk = (o, node) => {
     let here = node;
-    if (o !== obj && o.children.length && (o.isGroup || o.isObject3D) && !o.isMesh) {
+    const meshes = kind === '3mf' && o.isGroup && o.children.length > 0 && o.children.every((c) => c.isMesh);
+    if (o !== obj && o.children.length && !o.isMesh && !meshes) {
       here = { name: o.name || 'Group', children: [], parts: [] };
       node.children.push(here);
     }
+    // One 3MF object with several colours comes as a mesh per colour. It is one solid: keep it as one part.
+    if (meshes) { const m = o.children[0].material; addPart(o.name || (o.children.length === 1 && m.name !== DEFAULT_MATERIAL_NAME && m.name), readMeshes(o.children, true), here); return; }
     if (o.isMesh && o.geometry && o.geometry.getAttribute('position')) {
-      let g = o.geometry.clone();
-      g.applyMatrix4(o.matrixWorld);
-      const posAttr = g.getAttribute('position');
-      const pos = new Float32Array(posAttr.count * 3);
-      for (let i = 0; i < posAttr.count; i++) { pos[3 * i] = posAttr.getX(i); pos[3 * i + 1] = posAttr.getY(i); pos[3 * i + 2] = posAttr.getZ(i); }
-      let idx = g.index ? new Uint32Array(g.index.array) : null;
-      if (o.matrixWorld.determinant() < 0) { // a mirrored copy: turn its triangles the right way out again
-        if (!idx) idx = Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
-        for (let i = 0; i + 2 < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
-      }
-      let nrm = null;
-      const na = g.getAttribute('normal');
-      if (na && na.count === posAttr.count) { nrm = new Float32Array(na.count * 3); for (let i = 0; i < na.count; i++) { nrm[3 * i] = na.getX(i); nrm[3 * i + 1] = na.getY(i); nrm[3 * i + 2] = na.getZ(i); } }
       const mat = Array.isArray(o.material) ? o.material[0] : o.material;
-      let color = null;
-      // Only 3MF materials are real file colours; OBJ (no .mtl support) and PLY get the loaders' default white.
-      if (mat && mat.color && kind === '3mf') { const c = mat.color.clone().convertLinearToSRGB(); color = [c.r, c.g, c.b]; }
-      const p = makePart(o.name || (mat && mat.name) || 'Mesh', pos, nrm, idx, null, color, newParts);
-      p.node = here; here.parts.push(p);
-      pendingEdges.push(() => requestEdges(p));
-      g.dispose();
+      addPart(o.name || (mat && mat.name !== DEFAULT_MATERIAL_NAME && mat.name), readMeshes([o], false), here); // OBJ (no .mtl support) and PLY get the loaders' default white: not a file colour
     }
     for (const c of o.children) walk(c, here);
+  };
+  const addPart = (name, m, here) => {
+    if (!m.pos.length) return;
+    const p = makePart(name || 'Mesh', m.pos, m.nrm, m.idx, null, m.color, newParts);
+    if (m.cols) { p.cols = m.cols; p.vcol = m.vcol; }
+    p.node = here; here.parts.push(p);
+    pendingEdges.push(() => requestEdges(p));
   };
   walk(obj, fileNode);
   // A single unnamed mesh: name it after the file.
   if (newParts.length && fileNode.parts.length === 1 && !fileNode.children.length && fileNode.parts[0].name === 'Mesh') fileNode.parts[0].name = src.name.replace(/\.[^.]+$/, '');
   return fileNode;
+}
+const DEFAULT_MATERIAL_NAME = THREE.Loader.DEFAULT_MATERIAL_NAME; // what the loaders call a mesh without a material
+// Millimetres per unit of a 3MF file. The format states its unit, but the loader ignores it.
+function unit3MF(buffer) {
+  try {
+    const head = {}, text = (u8, n) => new TextDecoder().decode(u8.subarray(0, n));
+    const rels = unzipSync(new Uint8Array(buffer), { filter: (f) => f.name === '_rels/.rels' })['_rels/.rels'];
+    const main = (/Target\s*=\s*["']\/?([^"']+\.model)["']/i.exec(rels ? text(rels, 65536) : '') || [])[1] || '3D/3dmodel.model';
+    Object.assign(head, unzipSync(new Uint8Array(buffer), { filter: (f) => f.name.toLowerCase() === main.toLowerCase() }));
+    const unit = (/<(?:\w+:)?model\b[^>]*?\sunit\s*=\s*["'](\w+)["']/.exec(text(Object.values(head)[0], 65536)) || [])[1];
+    return { micron: 0.001, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[unit] || 1;
+  } catch (e) { return 1; }
+}
+// The meshes of one part (more than one only for a 3MF object with several colours) as typed arrays, in place.
+function readMeshes(meshes, fileColours) {
+  const read = (o) => {
+    const M = o.matrixWorld, g = o.geometry, pa = g.getAttribute('position'), na = g.getAttribute('normal'), ca = fileColours && o.material.vertexColors ? g.getAttribute('color') : null;
+    const n = pa.count, pos = new Float32Array(n * 3), v = new THREE.Vector3(), c = new THREE.Color();
+    for (let i = 0; i < n; i++) v.fromBufferAttribute(pa, i).applyMatrix4(M).toArray(pos, i * 3);
+    let nrm = null;
+    if (na && na.count === n) { nrm = new Float32Array(n * 3); const N = new THREE.Matrix3().getNormalMatrix(M); for (let i = 0; i < n; i++) v.fromBufferAttribute(na, i).applyNormalMatrix(N).toArray(nrm, i * 3); }
+    let idx = g.index ? new Uint32Array(g.index.array) : null;
+    if (M.determinant() < 0) { // a mirrored copy: turn its triangles the right way out again
+      if (!idx) idx = Uint32Array.from({ length: n }, (_, i) => i);
+      for (let i = 0; i + 2 < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+    }
+    // Colour of triangle t: its own, the material's, or none (3MF materials are real colours, except the loader's white for "no material").
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material, srgb = (k) => { k.convertLinearToSRGB(); return [k.r, k.g, k.b]; };
+    const whole = fileColours && !ca && mat && mat.color && mat.name !== DEFAULT_MATERIAL_NAME ? srgb(mat.color.clone()) : null;
+    return { pos, nrm, idx, nt: Math.floor((idx ? idx.length : n) / 3), whole, colour: ca ? (t) => srgb(c.fromBufferAttribute(ca, idx ? idx[t * 3] : t * 3)) : () => whole, rest: fileColours && !ca && !whole };
+  };
+  const list = meshes.map(read), one = list.length === 1 && !meshes[0].material.vertexColors;
+  if (one) { const m = list[0]; return m.nrm || !m.idx ? { ...m, color: m.whole } : { ...creasedMesh(m.pos, m.idx), color: m.whole }; }
+  // Put the meshes together. The loader's mesh for "triangles without a colour" holds all triangles of the object,
+  // so the coloured ones must be left out of it.
+  const nt = list.reduce((a, m) => a + m.nt, 0), pos = new Float32Array(nt * 9), tri = new Uint16Array(nt), cols = [], byKey = new Map(), seen = list.some((m) => m.rest) ? new Set() : null;
+  const number = (k) => { const key = k ? k.map((x) => Math.round(x * 255)).join() : ''; let i = byKey.get(key); if (i === undefined) { i = cols.length < 65535 ? cols.push(k) - 1 : 0; byKey.set(key, i); } return i; };
+  let t = 0;
+  for (const m of [...list].sort((a, b) => a.rest - b.rest)) {
+    for (let i = 0; i < m.nt; i++) {
+      for (let k = 0; k < 3; k++) { const a = (m.idx ? m.idx[i * 3 + k] : i * 3 + k) * 3; pos[t * 9 + k * 3] = m.pos[a]; pos[t * 9 + k * 3 + 1] = m.pos[a + 1]; pos[t * 9 + k * 3 + 2] = m.pos[a + 2]; }
+      if (seen) { const key = pos.subarray(t * 9, t * 9 + 9).join(); if (m.rest) { if (seen.has(key)) continue; } else seen.add(key); }
+      tri[t++] = number(m.colour(i));
+    }
+  }
+  const out = creasedMesh(pos.subarray(0, t * 9), null, cols.length > 1 ? tri : null);
+  return cols.length > 1 ? { ...out, color: null, cols } : { ...out, color: cols[0] || null };
 }
 function requestEdges(part) {
   const w = getGeo();
@@ -911,15 +989,16 @@ function setModel(newParts, fileNodes, ms, tessMs, keepView) {
   const same = keepView && parts.length === newParts.length && parts.every((p, i) => p.name === newParts[i].name);
   if (same) parts.forEach((p, i) => { newParts[i].visible = p.visible; newParts[i].userColor = p.userColor; });
   else selection.clear();
+  stopEdges();
   parts = newParts;
-  clearMeasurements();
+  clearMeasurements(); hoverPt.visible = false;
   propsRequested = false; setAirPanel(false); $('#air-result').innerHTML = ''; airKey = null; airGrid = null; clearAirPreview();
   treeRoot = { name: 'root', children: fileNodes, parts: [] };
   loadedFiles = fileNodes.map((n) => n.file);
   sceneBox = computeBounds(parts);
   sceneBox.getBoundingSphere(sceneSphere);
   const tris = parts.reduce((s, p) => s + p.tris, 0);
-  const isB = loadedFiles.some((f) => ['STEP', 'IGES', 'BREP'].includes(f.format));
+  const isB = loadedFiles.every((f) => !['STL', 'OBJ', 'PLY'].includes(f.format)); // those carry no unit
   modelInfo = { tris, ms, tessMs, units: isB ? 'mm' : 'mm (assumed)' };
   if (!same) setSectionDefaults();
   rebuildBatches();
@@ -940,7 +1019,7 @@ const treeEl = $('#tree');
 let nodeSeq = 0;
 const nodeById = new Map();
 function nodeParts(n) {
-  if (!n._all) { n._all = [...n.parts]; for (const c of n.children) n._all.push(...nodeParts(c)); }
+  if (!n._all) { n._all = [...n.parts]; for (const c of n.children) for (const p of nodeParts(c)) n._all.push(p); }
   return n._all;
 }
 function renderTree() {
@@ -1014,7 +1093,8 @@ function refreshRowState(row, list) {
   row.classList.toggle('partial', vis > 0 && vis < list.length);
   const sel = list.length > 0 && list.every((p) => selection.has(p.id));
   row.classList.toggle('sel', sel);
-  row.querySelector('.eye use').setAttribute('href', vis === 0 ? '#i-eye-off' : '#i-eye');
+  const eye = vis === 0 ? '#i-eye-off' : '#i-eye', use = row.querySelector('.eye use');
+  if (use.getAttribute('href') !== eye) use.setAttribute('href', eye); // setting it again would redraw the icon in every row
 }
 function refreshTree() {
   for (const row of treeEl.querySelectorAll('.tr')) {
@@ -1078,7 +1158,8 @@ let propsRequested = false;
 function massRows(list, add) {
   const tris = list.reduce((a, p) => a + (p.mp ? 0 : p.tris), 0);
   if (tris > BIG_PROPS && !propsRequested) { add('Volume', '<button class="tb" id="props-calc" style="height:24px;border-color:var(--border)">Calculate</button>'); return ''; }
-  const r = combinedProps(list);
+  let r;
+  try { r = combinedProps(list); } catch (e) { add('Volume', '<span class="muted">not enough memory</span>'); return ''; }
   const d = density();
   add('Volume', fmtVol(r.vol));
   add('Surface area', fmtArea(r.area));
@@ -1571,11 +1652,13 @@ $('#empty-open').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => { if (fileInput.files.length) openFiles(fileInput.files); fileInput.value = ''; });
 
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
-window.addEventListener('dragleave', (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
-window.addEventListener('dragover', (e) => e.preventDefault());
+const dragsFiles = (e) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'); // not text or a link
+const endDrag = () => { dragDepth = 0; document.body.classList.remove('dragging'); };
+window.addEventListener('dragenter', (e) => { if (!dragsFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', (e) => { if (dragsFiles(e) && --dragDepth <= 0) endDrag(); });
+window.addEventListener('dragover', (e) => { if (dragsFiles(e)) e.preventDefault(); });
 window.addEventListener('drop', (e) => {
-  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  e.preventDefault(); endDrag();
   if (e.dataTransfer && e.dataTransfer.files.length) openFiles(e.dataTransfer.files);
 });
 
@@ -1644,7 +1727,7 @@ async function doShot(share) {
   await nextFrame();
   try {
     const { blob, W, H } = await captureImage(o);
-    const ext = o.format === 'jpeg' ? 'jpg' : o.format;
+    const ext = { 'image/jpeg': 'jpg', 'image/webp': 'webp' }[blob.type] || 'png'; // Safari can't make WebP and gives a PNG instead
     const name = `${loadedFiles[0] ? loadedFiles[0].name.replace(/\.[^.]+$/, '') : 'model'}_${W}x${H}.${ext}`;
     if (ANDROID_HOST) {
       const b64 = await blobToBase64(blob);
@@ -1794,28 +1877,10 @@ document.addEventListener('fullscreenchange', () => onFs());
 document.addEventListener('webkitfullscreenchange', () => onFs());
 
 // ---------------------------------------------------------------- files handed over by the Windows / Android app, or an installed web app
-async function openHandedOver(list, read) {
-  const ok = list.filter((f) => FORMATS[ext(f.name)]); // refuse the others before reading them
-  if (!ok.length) { if (list.length) toast(`Unsupported file type: ${list.map((f) => f.name).join(', ')}`, true); return; }
-  const busy = startBusy('Opening ' + ok.map((f) => f.name).join(', '));
-  const ctl = new AbortController();
-  cancelHook = () => { ctl.abort(); busy.done(); }; // reading can take long, e.g. a file kept in the cloud
-  const sources = [], unreadable = [];
-  for (const f of ok) {
-    try {
-      const buf = await read(f, ctl.signal);
-      sources.push({ name: f.name, size: buf.byteLength, buffer: buf });
-    } catch (e) { unreadable.push(f.name); }
-    if (ctl.signal.aborted || !busy.current()) return; // cancelled, or another file was opened meanwhile
-  }
-  busy.done();
-  if (sources.length && await loadSources(sources) === null) return;
-  if (unreadable.length) toast(`Could not read ${unreadable.join(', ')}. The file may have been moved or deleted, or be too large for this device.`, true);
-}
 async function pullAndroidFiles() {
   let list = [];
   try { list = JSON.parse(ANDROID_HOST.takeOpenedFiles() || '[]'); } catch (e) { return; }
-  await openHandedOver(list, async (f, signal) => {
+  await readAndOpen(list, async (f, signal) => {
     const res = await fetch(f.url, { signal });
     if (!res.ok) throw new Error('not readable');
     return res.arrayBuffer();
@@ -1824,7 +1889,7 @@ async function pullAndroidFiles() {
 async function pullTauriFiles() {
   let list = [];
   try { list = await TAURI.core.invoke('take_opened_files'); } catch (e) { return; }
-  await openHandedOver(list, (f) => TAURI.core.invoke('read_opened_file', { id: f.id }));
+  await readAndOpen(list, (f) => TAURI.core.invoke('read_opened_file', { id: f.id }));
 }
 window.__ocvHostEvent = (type, arg) => {
   if (type === 'open') pullAndroidFiles();
@@ -1886,9 +1951,9 @@ function applyColor(hex) {
     queueColorRebuild();
   } else {
     settings.modelColor = hex;
-    const hadOverrides = parts.some((p) => p.userColor) || (settings.fileColors && parts.some((p) => p.color));
+    const fromFile = settings.fileColors && parts.some((p) => p.color || p.cols), hadOverrides = parts.some((p) => p.userColor) || fromFile;
     for (const p of parts) p.userColor = null;
-    if (settings.fileColors && parts.some((p) => p.color)) { settings.fileColors = false; $('#set-colors').checked = false; }
+    if (fromFile) { settings.fileColors = false; $('#set-colors').checked = false; }
     saveSettings();
     const dm = matCache.get('default');
     if (dm) dm.color.set(hex);
@@ -1916,7 +1981,7 @@ $('#color-reset').addEventListener('click', () => {
   settings.modelColor = DEFAULTS.modelColor; settings.fileColors = true; $('#set-colors').checked = true; saveSettings();
   const dm = matCache.get('default'); if (dm) dm.color.set(settings.modelColor);
   xrayMat.color.set(settings.modelColor);
-  rebuildBatches(); refreshColorPop();
+  rebuildBatches(); repaintFaces(); refreshColorPop();
 });
 $('#color-menu').addEventListener('toggle', (e) => { if (e.target.open) refreshColorPop(); });
 
@@ -2043,6 +2108,7 @@ if (EDITION === 'web-online') $('#web-line').hidden = true;
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input:not([type=range]):not([type=checkbox]), select, textarea') || about.open || shotDlg.open) return;
   if (e.ctrlKey || e.metaKey || e.altKey) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.click(); } return; }
+  if (e.repeat) return; // a key held down: once is enough (it used to switch on and off quickly)
   const k = e.key;
   const map = {
     o: () => fileInput.click(), f: () => fitTo(computeBounds()), '0': () => setView('iso'), '1': () => setView('front'), '2': () => setView('back'),
@@ -2071,9 +2137,8 @@ if (TAURI) { TAURI.event.listen('open-files', () => pullTauriFiles()); pullTauri
 if (ANDROID_HOST) pullAndroidFiles();
 // Installed web app (PWA): files opened with it from the desktop.
 if ('launchQueue' in window) {
-  window.launchQueue.setConsumer(async (params) => {
-    if (!params.files || !params.files.length) return;
-    openFiles(await Promise.all(params.files.map((h) => h.getFile())));
+  window.launchQueue.setConsumer((params) => {
+    if (params.files && params.files.length) readAndOpen(params.files, async (h) => (await h.getFile()).arrayBuffer());
   });
 }
 // Web version on GitHub Pages: works offline after the first visit.

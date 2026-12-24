@@ -68,6 +68,20 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (
   check(cutPart(box(0, 0, 0, 1000, 0.5, 100, Q.slice(0, 30)), 2, 50).filled === false, 'section: a real 0.5 mm slot in a 1 m part stays open');
 }
 
+// ---- Normals for meshes without them (Node, no browser)
+{
+  const { creasedMesh } = await import(new URL('../../src/mesh.js', import.meta.url));
+  const V = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1], T = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5];
+  const c = creasedMesh(new Float32Array(V), new Uint32Array(T));
+  check(c.pos.length === 72 && [...c.nrm].every((x) => Math.abs(x) < 1e-6 || Math.abs(Math.abs(x) - 1) < 1e-6), `normals: the faces of a box stay flat (${c.pos.length / 3} vertices)`);
+  const ball = (n, soup) => { const P = [], I = []; const at = (a, b) => { const t = Math.PI * a / n, f = 2 * Math.PI * (b % (2 * n)) / (2 * n); return [Math.sin(t) * Math.cos(f), Math.sin(t) * Math.sin(f), Math.cos(t)].map((x) => Math.round(x * 1e7) / 1e7); };
+    for (let a = 0; a < n; a++) for (let b = 0; b < 2 * n; b++) for (const q of [[a, b], [a + 1, b], [a + 1, b + 1], [a, b], [a + 1, b + 1], [a, b + 1]]) { I.push(P.length / 3); P.push(...at(...q)); } return creasedMesh(new Float32Array(P), soup ? null : new Uint32Array(I)); };
+  const b = ball(24, true); let worst = 1; for (let i = 0; i < b.pos.length; i += 3) worst = Math.min(worst, b.pos[i] * b.nrm[i] + b.pos[i + 1] * b.nrm[i + 1] + b.pos[i + 2] * b.nrm[i + 2]);
+  check(worst > 0.99, `normals: a ball is smooth (worst ${worst.toFixed(4)})`);
+  const t0 = Date.now(), big = ball(400); check(Date.now() - t0 < 8000 && big.idx.length === 1920000, `normals: 640,000 triangles in ${Date.now() - t0} ms`);
+  const nan = creasedMesh(new Float32Array([NaN, 0, 0, 1, 0, 0, 0, 1, 0, NaN, 0, 0]), new Uint32Array([0, 1, 2, 3, 1, 2])); check(nan.idx.length === 6, 'normals: damaged coordinates do not hang');
+}
+
 const browser = await chromium.launch({ executablePath: chromePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 async function openPage(ctxOpts) {
   const ctx = await browser.newContext(ctxOpts);
@@ -428,6 +442,36 @@ for (const [w, h] of [[1920, 1080], [1400, 900], [1000, 760], [780, 700]]) {
     // Mirrored copies used to be inside out: lit from the wrong side, and all orange in a section view.
     await load(page, new URL('./fixtures/mirrored.3mf', import.meta.url).pathname);
     check(await page.evaluate(() => { const o = window.__ocv; o.combinedProps(); return o.parts.length === 2 && o.parts.every((p) => Math.abs(p.mp.vol - 1000) < 0.01); }), 'a mirrored 3MF copy is not turned inside out');
+    {
+    // 3MF: the unit in the file, colours, one part per object, and flat faces.
+    const fx = (n) => new URL('./fixtures/' + n, import.meta.url).pathname;
+    const summary = () => page.evaluate(() => { const o = window.__ocv, r = o.combinedProps(); return { n: o.parts.length, name: o.parts[0].name, vol: +r.vol.toFixed(2), open: r.openEdges, size: +(o.parts[0].bbox.max.x - o.parts[0].bbox.min.x).toFixed(3), color: o.parts[0].color, cols: (o.parts[0].cols || []).map((c) => c && c.map((x) => Math.round(x)).join('')).join() }; });
+    await load(page, fx('inch.3mf')); const inch = await summary();
+    check(inch.size === 25.4 && Math.abs(inch.vol - 16387.06) < 0.1 && inch.name === 'inch' && !inch.color, `3MF: a 1 inch cube is 25.4 mm, and without a colour uses the model colour (${JSON.stringify(inch)})`);
+    check((await page.innerText('#info')).includes('mm') && !(await page.innerText('#info')).includes('assumed'), '3MF: millimetres are not called "assumed"');
+    await load(page, fx('colours.3mf')); const mix = await summary();
+    check(mix.n === 1 && mix.vol === 1000 && mix.open === 0 && mix.cols === '010,001,100', `3MF: an object with three colours is one closed part (${JSON.stringify(mix)})`);
+    await load(page, fx('part-coloured.3mf')); const half = await summary();
+    check(half.n === 1 && half.vol === 1000 && half.open === 0 && half.cols === '100,', `3MF: triangles without a colour are not counted twice (${JSON.stringify(half)})`);
+    // STEP: one red face must not paint the whole part. Seen from below (red) and from above, before and after changing the model colour.
+    await load(page, fx('red-face.step'));
+    const faceColour = (dir) => page.evaluate(async (d) => { const o = window.__ocv, T = o.controls.target; o.camera.up.set(0, 0, 1); o.camera.position.set(T.x + d[0], T.y + d[1], T.z + d[2]); o.controls.update();
+      const r = await o.captureImage({ scale: 1, format: 'png', bg: 'white', measures: false }), im = await createImageBitmap(r.blob), cv = new OffscreenCanvas(im.width, im.height), c = cv.getContext('2d'); c.drawImage(im, 0, 0); const [R, G, B] = c.getImageData(im.width / 2, im.height / 2, 1, 1).data; return R > G + 60 && R > B + 60 ? 'red' : B > R + 60 ? 'blue' : 'grey'; }, dir);
+    const dirs = [[-90, 0, 1], [90, 0, 1]], seen = [];
+    for (const d of dirs) seen.push(await faceColour(d));
+    await page.evaluate(() => { window.__ocv.selectParts([window.__ocv.parts[0]], false); document.querySelector('#swatches [data-color="#2f6fde"]').click(); window.__ocv.selectParts([], false); }); await page.waitForTimeout(200);
+    for (const d of dirs) seen.push(await faceColour(d));
+    await page.evaluate(() => document.getElementById('color-reset').click()); await page.waitForTimeout(200);
+    for (const d of dirs) seen.push(await faceColour(d));
+    check(seen.join() === 'red,grey,blue,blue,red,grey', `STEP: only the coloured face is red; colouring the part and resetting work (${seen})`);
+    const held = await page.evaluate(() => { const key = (repeat) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true, repeat })); key(false); key(true); const on = !document.getElementById('section-panel').hidden; window.__ocv.setSection(false); return on; });
+    check(held, 'holding a key down does not switch a panel on and off');
+    const drag = await page.evaluate(() => { const go = (types) => { const e = new Event('dragenter', { cancelable: true, bubbles: true }); e.dataTransfer = { types }; window.dispatchEvent(e); const r = document.body.classList.contains('dragging'); document.body.classList.remove('dragging'); return r; }; const r = [go(['text/plain']), go(['Files'])].join(); const l = new Event('drop', { cancelable: true }); l.dataTransfer = { files: [] }; window.dispatchEvent(l); return r; });
+    check(drag === 'false,true', `"Drop to open" shows for files, not for dragged text (${drag})`);
+    // Safari can't make WebP pictures and hands back a PNG: the file name must say so.
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { const c = document.getElementById('c'), real = c.toBlob; c.toBlob = function (cb) { real.call(this, cb, 'image/png'); }; document.getElementById('btn-shot').click(); const f = document.getElementById('shot-format'); f.value = 'webp'; f.dispatchEvent(new Event('change')); document.querySelector('[data-shot-scale="1"]').click(); document.getElementById('shot-save').click(); setTimeout(() => { delete c.toBlob; f.value = 'png'; f.dispatchEvent(new Event('change')); }, 3000); })]);
+    check(dl.suggestedFilename().endsWith('.png'), `a picture gets the extension of what it really is (${dl.suggestedFilename()})`); await page.waitForTimeout(3200);
+    }
     // Section and Measure are used together (measuring on the cut): neither panel may cover the other.
     await load(page, ENCLOSURE);
     await page.keyboard.press('s'); await page.keyboard.press('m');
@@ -531,6 +575,9 @@ for (const name of ['Galaxy S9+', 'iPhone 13', 'Pixel 7']) {
   const stack = await page.evaluate(() => { const [a, b, t] = ['section-panel', 'measure-panel', 'tools'].map((i) => document.getElementById(i).getBoundingClientRect()); return [b.top >= a.bottom, b.bottom <= t.top + 1, a.width / innerWidth > 0.9].join(); });
   check(stack === 'true,true,true', `${name}: Section and Measure panels stack above the toolbar (${stack})`);
   await page.evaluate(() => { window.__ocv.setMeasuring(false); window.__ocv.setSection(false); });
+  // The model must not reach under the bottom toolbar.
+  const under = await page.evaluate(() => { const v = document.getElementById('viewport').getBoundingClientRect(), t = document.getElementById('tools').getBoundingClientRect(); return [Math.round(v.bottom - t.top), t.bottom === innerHeight].join(); });
+  check(under === '0,true', `${name}: the 3D view ends where the toolbar starts (${under})`);
   // Air inside panel spans the phone width, and Back closes it (it used to stay narrow and ignore Back)
   await page.evaluate(() => document.getElementById('btn-air').click());
   const pw = await page.evaluate(() => document.getElementById('air-panel').getBoundingClientRect().width / innerWidth);
@@ -544,6 +591,21 @@ for (const name of ['Galaxy S9+', 'iPhone 13', 'Pixel 7']) {
   await page.evaluate(() => window.__ocvBack());
   check(await page.isHidden('#air-panel'), `${name}: Back closes the Air inside panel`);
   check(errors.length === 0, `${name}: no page errors ${JSON.stringify(errors)}`);
+  await ctx.close();
+}
+
+// Edge lines are found in the background. With that made slow on purpose: a second STL must not wait for the edges of
+// the first, and cancelling it must not lose them.
+{
+  const { ctx, page } = await openPage({ viewport: { width: 1000, height: 700 } });
+  await page.evaluate(() => { const w = document.getElementById('w-geo'); w.textContent = "const send=self.postMessage.bind(self);self.postMessage=(m,t)=>{if(m.type==='edges'){const e=performance.now()+2500;while(performance.now()<e);}send(m,t)};" + w.textContent; });
+  const bytes = [...fs.readFileSync(path.resolve(stlFile))];
+  const r = await page.evaluate(async (bytes) => { const o = window.__ocv, stl = (name) => [{ name, size: 1, buffer: new Uint8Array(bytes).buffer }];
+    await o.loadSources(stl('a.stl')); const first = o.parts[0]; const b = o.loadSources(stl('b.stl')); for (let i = 0; i < 40 && !document.getElementById('loading').hidden && o.parts[0] === first; i++) { await new Promise((r) => setTimeout(r, 0)); if (document.getElementById('loading-sub').textContent.startsWith('Reading tri')) { document.getElementById('btn-cancel').click(); break; } }
+    const opened = await b; const t = performance.now(); while (!first.edges && performance.now() - t < 6000) await new Promise((r) => setTimeout(r, 50));
+    const kept = o.parts[0] === first && !!first.edges; await o.loadSources(stl('c.stl')); const t1 = performance.now(); await o.loadSources(stl('d.stl')); return { opened, kept, wait: Math.round(performance.now() - t1) }; }, bytes);
+  check(r.opened === false && r.kept, `cancelling a second STL keeps the edge lines of the first (${JSON.stringify(r)})`);
+  check(r.wait < 1500, `a second STL does not wait for the edges of the first (${r.wait} ms)`);
   await ctx.close();
 }
 

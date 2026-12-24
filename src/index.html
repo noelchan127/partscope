@@ -234,12 +234,14 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
   body.drawer-open #side{transform:none}
   #side-grip{display:none} /* phone drawer keeps its own width */
   body.drawer-open #drawer-bd{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.35)}
-  #viewport{margin-bottom:0}
-  #gizmo{bottom:calc(84px + env(safe-area-inset-bottom));right:6px;width:84px;height:84px}
-  #toast{bottom:calc(90px + env(safe-area-inset-bottom))}
-  #fpanels{left:8px;right:8px;width:auto;top:8px;max-height:calc(100% - 96px - env(safe-area-inset-bottom))} /* clear of the bottom toolbar */
+  /* The view ends above the toolbar: under it, part of the model was hidden and Fit was off centre. */
+  #tools{height:calc(64px + env(safe-area-inset-bottom))}
+  #viewport{margin-bottom:calc(64px + env(safe-area-inset-bottom))}
+  #gizmo{bottom:20px;right:6px;width:84px;height:84px}
+  #toast{bottom:26px}
+  #fpanels{left:8px;right:8px;width:auto;top:8px;max-height:calc(100% - 16px)}
   #section-panel:not([hidden])~#measure-panel #measure-hint{display:none} /* leave room for the model */
-  .card{margin:0 16px 70px;padding:26px 20px}
+  .card{margin:0 16px;padding:26px 20px}
   body:not(.has-model) #gizmo{display:none}
   .card p:nth-of-type(1){display:none}
   dialog{max-height:calc(100dvh - 24px)}
@@ -431,7 +433,7 @@ details.lic pre{margin:0;padding:10px 12px;max-height:300px;overflow:auto;font:1
       <p id="web-line"><b>Web version:</b> <a href="https://noelchan127.github.io/partscope/" target="_blank" rel="noopener noreferrer">noelchan127.github.io/partscope</a> — runs in your browser; after the first visit it also works offline and can be installed as an app.</p>
       <p><b>Downloads:</b> <a href="https://github.com/noelchan127/partscope/releases/latest" target="_blank" rel="noopener noreferrer">latest release</a> — Windows installer, Windows portable, Android app and a single HTML file you can keep and open in any browser.</p>
       <h3>Supported files</h3>
-      <p>STEP (.step, .stp), IGES (.iges, .igs) and OpenCASCADE BREP (.brep) are converted to a display mesh in millimetres, with the assembly structure and colours kept. STL, OBJ, PLY and 3MF meshes are shown as stored; these formats carry no units, so millimetres are assumed.</p>
+      <p>STEP (.step, .stp), IGES (.iges, .igs) and OpenCASCADE BREP (.brep) are converted to a display mesh in millimetres, with the assembly structure and colours kept. Faces with a colour of their own show it. 3MF files state their unit and are converted to millimetres too. STL, OBJ and PLY carry no unit, so millimetres are assumed.</p>
       <h3>Touch (phones and tablets)</h3>
       <p>One finger: rotate. Two fingers: pinch to zoom, drag to pan. Tap: select a part. Double-tap: zoom to it. Use the panel button at the top left for the parts list.</p>
       <h3>Keyboard shortcuts</h3>
