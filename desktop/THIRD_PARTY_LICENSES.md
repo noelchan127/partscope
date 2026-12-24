@@ -2,7 +2,7 @@
 
 The Windows app of Partscope includes the following Rust libraries (generated with cargo-about).
 
-- MIT License: 193 crate(s)
+- MIT License: 192 crate(s)
 - Unicode License v3: 19 crate(s)
 - Mozilla Public License 2.0: 5 crate(s)
 - Apache License 2.0: 3 crate(s)
@@ -2116,34 +2116,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## MIT License
 
-Used by: softbuffer 0.4.8
-
-```
-Copyright 2022 Kirill Chibisov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-```
-
-## MIT License
-
 Used by: utf8_iter 1.1.0, utf_types 1.0.0
 
 ```
@@ -2177,7 +2149,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## MIT License
 
-Used by: tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-runtime-wry 2.13.0, tauri-runtime 2.13.0, tauri-utils 2.11.0, tauri 2.13.0
+Used by: tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-runtime-wry 2.14.0, tauri-runtime 2.13.1, tauri-utils 2.11.1, tauri 2.13.1
 
 ```
 MIT License

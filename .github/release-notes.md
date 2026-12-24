@@ -27,5 +27,7 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Fixed: if a high-resolution screenshot failed, for example because memory ran out, the view could stay changed.
 - Greyed-out buttons can no longer be reached with the keyboard before a file is open.
 - Android: a malformed "Share" from another app can no longer close the app.
+- 3D engine: three.js 0.187.0 → 0.188.0.
+- Windows app: Tauri 2.13.0 → 2.13.1.
 - Android libraries: AndroidX Core 1.16.0 → 1.20.0.
 - Build tools: Gradle 8.14.3 → 9.9.4, Android Gradle Plugin 8.13.2 → 9.5.3.
