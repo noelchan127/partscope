@@ -26,7 +26,7 @@ A fast offline viewer for 3D CAD files that runs entirely on your own device. Fi
 | IGES | `.iges`, `.igs` | |
 | OpenCASCADE BREP | `.brep` | |
 | STL | `.stl` | Binary and ASCII. The format has no units; millimetres are assumed |
-| 3MF | `.3mf` | Units and colours kept; shown in millimetres |
+| 3MF | `.3mf` | Units and colours kept, pictures on surfaces are not shown; shown in millimetres |
 | OBJ, PLY | `.obj`, `.ply` | No units in the format; millimetres are assumed |
 
 STEP, IGES and BREP files are read with [Open CASCADE Technology](https://dev.opencascade.org/) (through [occt-import-js](https://github.com/kovacsv/occt-import-js)), the geometry kernel FreeCAD also uses.
