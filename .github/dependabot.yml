@@ -22,10 +22,6 @@ updates:
     directory: /android
     schedule:
       interval: monthly
-    ignore:
-      # Android Gradle Plugin 9 is a major upgrade (needs Gradle 9 and build-script changes); done as its own tested change.
-      - dependency-name: com.android.application
-        update-types: [version-update:semver-major]
     groups:
       gradle:
         patterns: ['*']

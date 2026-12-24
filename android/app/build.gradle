@@ -10,41 +10,41 @@ def v = appVersion.tokenize('.').collect { it.toInteger() }
 def ks = System.getenv('ANDROID_KEYSTORE_FILE')
 
 android {
-    namespace 'io.github.noelchan127.offlinecadviewer'
-    compileSdk 36
+    namespace = 'io.github.noelchan127.offlinecadviewer'
+    compileSdk = 36
 
     defaultConfig {
-        applicationId 'io.github.noelchan127.offlinecadviewer'
-        minSdk 24
-        targetSdk 36 // Google Play requires API 36 for new apps and updates from 31 Aug 2026
-        versionCode v[0] * 10000 + v[1] * 100 + v[2]
-        versionName appVersion
+        applicationId = 'io.github.noelchan127.offlinecadviewer'
+        minSdk = 24
+        targetSdk = 36 // Google Play requires API 36 for new apps and updates from 31 Aug 2026
+        versionCode = v[0] * 10000 + v[1] * 100 + v[2]
+        versionName = appVersion
     }
 
     signingConfigs {
         release {
             if (ks) {
-                storeFile file(ks)
-                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('ANDROID_KEY_ALIAS')
-                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+                storeFile = file(ks)
+                storePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword = System.getenv('ANDROID_KEY_PASSWORD')
             }
         }
     }
 
     buildTypes {
         release {
-            minifyEnabled true
-            shrinkResources true
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // Without the release key (e.g. a fork), fall back to the debug key so the APK still installs.
-            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+            signingConfig = ks ? signingConfigs.release : signingConfigs.debug
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
 

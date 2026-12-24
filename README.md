@@ -67,7 +67,7 @@ GitHub Actions builds every edition on each push to `main` (`.github/workflows/b
 |---|---|---|
 | `src/`, `build.mjs`, `web/` | The viewer | `npm ci && npm run build` → `dist/` (single HTML file, `pages/` web version, `tauri/` page for the Windows app) |
 | `desktop/` | Windows app ([Tauri](https://tauri.app/)) | `cd desktop && npm ci && npx tauri build --bundles nsis` (after the web build) |
-| `android/` | Android app (WebView) | Copy the single HTML file to `android/app/src/main/assets/index.html`, then `gradle assembleRelease bundleRelease` |
+| `android/` | Android app (WebView) | Copy the single HTML file to `android/app/src/main/assets/index.html`, then `./gradlew assembleRelease bundleRelease` in `android/` |
 | `tests/smoke/` | Install-and-open tests for the Windows and Android apps | Run by the workflow on request |
 
 The version number lives only in `package.json`; the Windows and Android builds take it from there.

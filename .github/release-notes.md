@@ -32,3 +32,4 @@ The Windows app is not code-signed, so Windows may show "Windows protected your 
 - Fixed: opening a file while the air inside was being calculated could hide the progress box.
 
 ### For the next release
+- Build tools: Gradle 8.14.3 → 9.9.4, Android Gradle Plugin 8.13.2 → 9.5.3.

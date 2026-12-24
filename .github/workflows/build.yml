@@ -132,9 +132,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.14.3'
+      - uses: gradle/actions/setup-gradle@v6 # caching and a check of the wrapper file; the Gradle version is in android/gradle/wrapper
       - uses: actions/download-artifact@v8
         with:
           name: web
@@ -162,7 +160,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease bundleRelease --no-daemon --stacktrace
+        run: ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
       - name: Name the files
         run: |
           V=${{ needs.web.outputs.version }}
